@@ -5,7 +5,8 @@ Last updated: 2026-11-20 (FIR is back; driven through the user's `newFir` zellij
 Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
-- **2026-11-26, evening (read this first; the bullets below are older):**
+- **2026-12-01:** full review and research plan in `docs/PLAN_2026-12-01.md`. Tests: `.venv/Scripts/python.exe -m pytest -q -m "not slow" -p no:cacheprovider` at `687e8bb` -> `586 passed, 1 skipped, 5 deselected in 414.13s` (VERIFIED). The ICLR 2027 workshop acceptances are on Dec 7 per the official call, not Nov 29. Its section 6 decisions are pending with the researcher; TASKS is unchanged until they are answered. Compute: `D:\code\FIR_COMPUTE_PLAN.md` and `D:\code\RESUME_BRIEF_2026-12-01.md`.
+- **2026-11-26, evening (the bullets below are older):**
   - **Plan of 2026-11-26 (the researcher, through the cloud project; DECISIONS 9; tasks in TASKS):**
     1. The head-size gap (head parameters: ce 37,797,888, flow 15,065,184, regress 73,824; backbone 85,459,200, from the pilots' first metrics records) is argued in the paper, because compute per step differs by under 3% (P1a). A size-matched flow control (`flow_hidden: 896`, 38,750,304 head parameters; about 9 GPU-h, *estimate*) runs only if flow's final Gen PPL is higher than G0's, even when it passes G1 (E10; SPEC 5.3 and 10.5 v1.8).
     2. A second training seed for G0 and flow before the ablations (E9; SPEC 10.6 and 10.7 v1.8).
