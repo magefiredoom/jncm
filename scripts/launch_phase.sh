@@ -3,7 +3,15 @@
 #
 #   scripts/launch_phase.sh <g0|g1|g2> <pilot|full> [--submit]
 #       [--wall=HH:MM:SS] [--sec_per_step=X] [--ablations]
-#       [--config PATH]
+#       [--config PATH] [--seed=N]
+#
+# --seed=N (E9, SPEC 10.7 v1.8): a second training seed of the G0 generator or
+#   of the G1 flow arm (g0/g1 full only; g1 then plans flow alone and skips
+#   regress). The generator run id gets the suffix _s<N> after any config
+#   suffix (gen_vq_ce_dev -> gen_vq_ce_dev_s43), so it never shares a run id
+#   with the main runs, and the training jobs get SETS=seed=<N> in their
+#   --export. The tokenizer, the pilot that sizes the chunks and the eval
+#   settings stay those of the main run; the eval sampling seeds are unchanged.
 #
 # Dry-run by default (prints every sbatch command, submits nothing).
 #
@@ -93,6 +101,9 @@ WALL_GIVEN=0
 CLI_SEC=""
 ABLATIONS=0
 CONFIG=""
+SEED=""
+SEED_GIVEN=0
+SEED_SUFFIX=""
 POSITIONAL=()
 
 PILOT_TOK_STEPS=500
@@ -148,7 +159,7 @@ JEPA_SETS=(
 usage() {
   echo "usage: scripts/launch_phase.sh <g0|g1|g2> <pilot|full> [--submit]" >&2
   echo "       [--wall=HH:MM:SS] [--sec_per_step=X] [--ablations]" >&2
-  echo "       [--config PATH]" >&2
+  echo "       [--config PATH] [--seed=N]" >&2
 }
 
 die() {
@@ -182,6 +193,10 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --ablations) ABLATIONS=1 ;;
+    --seed=*)
+      SEED="${1#--seed=}"
+      SEED_GIVEN=1
+      ;;
     -h | --help)
       usage
       exit 0
@@ -213,6 +228,15 @@ fi
 # chunk planner (second review MINOR-2), so it must fail here with a clear message.
 if [[ -n "$CLI_SEC" ]] && ! awk -v s="$CLI_SEC" 'BEGIN { exit !(s > 0) }'; then
   die "--sec_per_step must be a positive number, got '$CLI_SEC'"
+fi
+if ((SEED_GIVEN)); then
+  if [[ ! "$SEED" =~ ^[0-9]+$ ]]; then
+    die "--seed must be a non-negative integer, got '$SEED'"
+  fi
+  if [[ "$MODE" != "full" || "$PHASE" == "g2" ]]; then
+    die "--seed applies to g0 and g1 full runs only (SPEC 10.7), the second training seed of G0 and G1 flow"
+  fi
+  SEED_SUFFIX="_s${SEED}"
 fi
 if [[ -z "${SBATCH_ACCOUNT:-}" ]]; then
   die "SBATCH_ACCOUNT is unset; run 'source site.env' first (copy site.env.example; never guessed, SPEC 7)"
@@ -253,12 +277,22 @@ rid() {
   fi
 }
 
+sid() {
+  # sid <run id>: E9's training-seed suffix (_s<N>, after any config suffix).
+  printf '%s%s' "$1" "$SEED_SUFFIX"
+}
+
 base_id() {
-  # base_id <run id>: the dev-shaped id, without the config suffix.
-  if [[ -n "$SUFFIX" && "$1" == *"_${SUFFIX}" ]]; then
-    printf '%s' "${1%"_${SUFFIX}"}"
+  # base_id <run id>: the dev-shaped id, without the seed or config suffix, so a
+  # second seed is sized from the main run's pilot.
+  local id="$1"
+  if [[ -n "$SEED_SUFFIX" && "$id" == *"$SEED_SUFFIX" ]]; then
+    id="${id%"$SEED_SUFFIX"}"
+  fi
+  if [[ -n "$SUFFIX" && "$id" == *"_${SUFFIX}" ]]; then
+    printf '%s' "${id%"_${SUFFIX}"}"
   else
-    printf '%s' "$1"
+    printf '%s' "$id"
   fi
 }
 
@@ -501,6 +535,10 @@ launch_gen() {
   if [[ "$MODE" == "pilot" ]]; then
     export_spec+=",GEN_PPL=1"
   fi
+  if ((SEED_GIVEN)); then
+    # E9: inside --export, as gen.sbatch expects SETS (never an exported variable).
+    export_spec+=",SETS=seed=${SEED}"
+  fi
   compute_chunks "$run" "$steps" gen
   start_chain scripts/slurm/gen.sbatch "$CHUNKS" "$export_spec" "$dep"
 }
@@ -544,7 +582,7 @@ require_checkpoint() {
 run_g0() {
   local tok_dep="" gen_dep=""
   LAUNCHED=0
-  GEN_RUN="$(rid gen_vq_ce_dev)"
+  GEN_RUN="$(sid "$(rid gen_vq_ce_dev)")"
   TOK_STEPS_N="$FULL_TOK_STEPS"
   GEN_STEPS_N="$FULL_GEN_STEPS"
   if [[ "$MODE" == "pilot" ]]; then
@@ -574,7 +612,7 @@ run_g0() {
 run_g1() {
   local tok_dep="" flow_dep="" regress_dep=""
   LAUNCHED=0
-  GEN_FLOW="$(rid gen_noisy_flow_dev)"
+  GEN_FLOW="$(sid "$(rid gen_noisy_flow_dev)")"
   GEN_REGRESS="$(rid gen_noisy_regress_dev)"
   TOK_STEPS_N="$FULL_TOK_STEPS"
   GEN_STEPS_N="$FULL_GEN_STEPS"
@@ -587,7 +625,11 @@ run_g1() {
   else
     TOK_RUN="$TOK_NOISY_RUN"
   fi
-  echo "== G1 ${MODE}: ${TOK_RUN} (noisy tokenizer) -> ${GEN_FLOW} + ${GEN_REGRESS} -> eval"
+  if ((SEED_GIVEN)); then
+    echo "== G1 ${MODE}: ${TOK_RUN} (noisy tokenizer) -> ${GEN_FLOW} -> eval"
+  else
+    echo "== G1 ${MODE}: ${TOK_RUN} (noisy tokenizer) -> ${GEN_FLOW} + ${GEN_REGRESS} -> eval"
+  fi
   if [[ "$MODE" == "full" || "$TOK_RUN" != "$TOK_NOISY_RUN" ]]; then
     launch_tok noisy "$TOK_RUN" "$TOK_STEPS_N"
   else
@@ -599,6 +641,11 @@ run_g1() {
   launch_gen flow "$GEN_FLOW" "$GEN_STEPS_N" "$tok_dep"
   if ((LAUNCHED)); then
     flow_dep="$(dep_after_last)"
+  fi
+  if ((SEED_GIVEN)); then
+    echo "SKIP ${GEN_REGRESS}: --seed plans the G1 flow arm only (SPEC 10.7)"
+    launch_eval "$GEN_FLOW" "results/${TOK_RUN}/ckpt/latest.pt" "$flow_dep" flow
+    return 0
   fi
   launch_gen regress "$GEN_REGRESS" "$GEN_STEPS_N" "$tok_dep"
   if ((LAUNCHED)); then
@@ -664,7 +711,7 @@ if [[ "$PHASE" == "g2" ]]; then
 fi
 PLAN_CONFIG="${CONFIG:-$PLAN_CONFIG}"
 
-echo "launch_phase ${PHASE} ${MODE}: wall ${WALL}, config ${CONFIG:-template default}, run-id suffix ${SUFFIX:-none}, account ${SBATCH_ACCOUNT}, $([[ -n "$SUBMIT" ]] && echo submit || echo "dry-run (pass --submit)")"
+echo "launch_phase ${PHASE} ${MODE}: wall ${WALL}, config ${CONFIG:-template default}, run-id suffix ${SUFFIX:-none}, training seed ${SEED:-config default}, account ${SBATCH_ACCOUNT}, $([[ -n "$SUBMIT" ]] && echo submit || echo "dry-run (pass --submit)")"
 # T4.10 (SPEC 7 v1.7): refuse a results root under the forbidden prefix before
 # the first chain is submitted; chain.sh checks again for each chain.
 FORBID_RAW="${JNCM_FORBID_RESULTS_UNDER:-/home}"

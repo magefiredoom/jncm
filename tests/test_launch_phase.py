@@ -918,3 +918,109 @@ def test_plan_counts_merge_jobs_apart_from_gpu_hours(tmp_path: Path) -> None:
     assert "== plan: 5 job(s), 1.67 requested GPU-hour(s)" in out
     assert "+ 2 CPU merge job(s) (scripts/slurm/merge.sbatch" in out
     assert "python scripts/run_eval.py --run_id <run> --merge" not in out
+
+
+# E9 (SPEC 10.7 v1.8): a second training seed for G0 and G1 flow. --seed=N gives
+# the generator run id an _s<N> suffix (it must never share an id with the
+# seed-42 main runs, which may run on another cluster) and passes SETS=seed=<N>
+# to the training jobs only; the tokenizer, the pilot lookup and the eval are
+# those of the main run.
+
+
+def _gen_lines(stdout: str) -> list[str]:
+    return [line for line in _sbatch_lines(stdout) if "gen.sbatch" in line]
+
+
+def _eval_lines(stdout: str) -> list[str]:
+    return [line for line in _sbatch_lines(stdout) if "eval.sbatch" in line]
+
+
+def test_seed_full_g0_suffixes_the_run_id_and_sets_the_seed(tmp_path: Path) -> None:
+    root = _fixture_repo(tmp_path)
+    _done(root, "tok_vq_10k")
+    _seed_pilot(root, "pilot_gen_vq_ce", 3.0, train_sec_per_step=2.94)
+
+    result = _run(root, ["g0", "full", "--seed=43"])
+
+    assert result.returncode == 0, result.stderr
+    gen = _gen_lines(result.stdout)
+    assert len(gen) == 4
+    assert {_run_id(line) for line in gen} == {"gen_vq_ce_dev_s43"}
+    assert all("SETS=seed=43" in line and "HEAD=ce" in line for line in gen)
+    # The seed-42 main run id never appears.
+    assert "RUN_ID=gen_vq_ce_dev," not in result.stdout
+    assert "RUN_ID=gen_vq_ce_dev " not in result.stdout
+    # The pilot of the main run sizes the chunks; the tokenizer is reused.
+    assert "4 chunk(s) (pilot pilot_gen_vq_ce)" in result.stderr
+    assert "SKIP tok_vq_10k" in result.stdout
+    evals = _eval_lines(result.stdout)
+    assert [_run_id(line) for line in evals] == ["gen_vq_ce_dev_s43"]
+    assert "SETS" not in evals[0]
+    assert [_run_id(line) for line in _merge_lines(result.stdout)] == ["gen_vq_ce_dev_s43"]
+
+
+def test_seed_full_g1_plans_only_the_flow_arm(tmp_path: Path) -> None:
+    root = _fixture_repo(tmp_path)
+    _done(root, "tok_noisy_10k")
+    _seed_pilot(root, "pilot_gen_noisy_flow", 3.0, train_sec_per_step=2.964)
+    _seed_pilot(root, "pilot_gen_noisy_regress", 3.0, train_sec_per_step=2.779)
+
+    result = _run(root, ["g1", "full", "--seed=43"])
+
+    assert result.returncode == 0, result.stderr
+    gen = _gen_lines(result.stdout)
+    assert gen and {_run_id(line) for line in gen} == {"gen_noisy_flow_dev_s43"}
+    assert all("SETS=seed=43" in line and "HEAD=flow" in line for line in gen)
+    assert "regress" not in "\n".join(_sbatch_lines(result.stdout))
+    assert "SKIP gen_noisy_regress_dev" in result.stdout and "SPEC 10.7" in result.stdout
+    header = next(line for line in result.stdout.splitlines() if line.startswith("== G1"))
+    assert "gen_noisy_flow_dev_s43" in header and "regress" not in header
+    assert [_run_id(line) for line in _eval_lines(result.stdout)] == ["gen_noisy_flow_dev_s43"]
+
+
+def test_seed_with_the_lite_config_keeps_both_suffixes_and_the_lite_pilot(
+    tmp_path: Path,
+) -> None:
+    root = _fixture_repo(tmp_path)
+    _done(root, "tok_vq_10k")
+    _seed_pilot(root, "pilot_gen_vq_ce_lite", 1.0, train_sec_per_step=0.9)
+
+    result = _run(
+        root, ["g0", "full", "--seed=43", "--config=configs/tinystories_lite.yaml"]
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert {_run_id(line) for line in _gen_lines(result.stdout)} == {"gen_vq_ce_lite_s43"}
+    assert "(pilot pilot_gen_vq_ce_lite)" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["g0", "pilot", "--seed=43"], ["g1", "pilot", "--seed=43"], ["g2", "full", "--seed=43"]],
+)
+def test_seed_is_refused_outside_g0_and_g1_full_runs(tmp_path: Path, args: list[str]) -> None:
+    root = _fixture_repo(tmp_path)
+
+    result = _run(root, args)
+
+    assert result.returncode != 0
+    assert "--seed applies to g0 and g1 full runs only (SPEC 10.7)" in result.stderr
+    assert not _sbatch_lines(result.stdout)
+
+
+@pytest.mark.parametrize("value", ["", "abc", "-1", "4.5", "43x"])
+def test_seed_must_be_a_non_negative_integer(tmp_path: Path, value: str) -> None:
+    root = _fixture_repo(tmp_path)
+    _done(root, "tok_vq_10k")
+    _seed_pilot(root, "pilot_gen_vq_ce", 3.0, train_sec_per_step=2.94)
+
+    result = _run(root, ["g0", "full", f"--seed={value}"])
+
+    assert result.returncode != 0
+    assert "--seed must be a non-negative integer" in result.stderr
+
+
+def test_usage_documents_the_seed_option() -> None:
+    text = Path(LAUNCH).read_text(encoding="utf-8")
+
+    assert "[--seed=N]" in text

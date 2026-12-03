@@ -183,6 +183,10 @@ The 1024 x 5 final evals (SPEC 10.4, `CKPT`) are not submitted yet. Each needs i
 
 ## VERIFIED (command + last lines of output)
 
+### E9 seed option in the launch kit - VERIFIED 2026-12-02 (local, Git Bash; not on any cluster)
+- `scripts/launch_phase.sh --seed=N` (g0/g1 full only): run ids `gen_vq_ce_dev_s43` / `gen_noisy_flow_dev_s43`, `SETS=seed=43` in the training `--export`, regress skipped under g1, chunks sized from the main run's pilot; RUNBOOK 0.2.
+- Red first: 12 new tests failed (unknown option), then `pytest -q tests/test_launch_phase.py -k seed` -> `14 passed`; `pytest -q tests/test_launch_phase.py tests/test_chain_sh.py tests/test_budget.py tests/test_results_guard.py` -> `132 passed in 163.77s`. Dry runs with `--sec_per_step=2.94` / `2.97`: `4 chunk(s)`, `5 job(s), 15.00 requested GPU-hour(s)` each. Full non-slow suite: started, result not recorded in this commit (usage limit).
+
 ### T4.16 own folder for the 1024 x 5 final eval - VERIFIED 2026-11-26 (local CPU; not pulled to FIR, pull rule)
 - Files:
   - `scripts/run_eval.py`: `--final` writes to, and with `--merge` merges only, `eval/final/`, and needs `--ckpt`. Without the flag, `refuse_other_sample_count` refuses before scoring to replace a record of another sample count, and `merge_shards` refuses a step whose shards mix `n_samples`, writing nothing.

@@ -165,6 +165,23 @@ same command is always safe: chains resume from `ckpt/latest.pt` and finished
 chunks no-op on `DONE`. Then merge and judge the gate as in §2.2, §3, §3A.3
 and §3B.
 
+**Second training seed (E9, SPEC 10.7 v1.8).** `--seed=N` (g0 and g1 full only)
+gives the generator run id the suffix `_s<N>` and passes `SETS=seed=<N>` to the
+training jobs; g1 then plans the flow arm alone. The tokenizer is reused and the
+eval is the main run's. The seeded ids (`gen_vq_ce_dev_s43`,
+`gen_noisy_flow_dev_s43`) never collide with the main runs, which may be queued
+on another cluster. Give the speed explicitly: the cluster may hold no pilot
+record (Nibi has none until its own g0 pilot), and the local flow pilot is the
+unpacked one (3.99 s/step, 5 chunks). Use the packed measurements from FIR's
+main runs (STATE, poll of 2026-11-25), or the cluster's own pilot once it exists:
+
+```bash
+source site.env && source .venv/bin/activate
+scripts/launch_phase.sh g0 full --seed=43 --sec_per_step=2.94   # dry run: 4 chunks + eval + merge
+scripts/launch_phase.sh g1 full --seed=43 --sec_per_step=2.97   # dry run: flow only, 4 chunks + eval + merge
+# add --submit only after the researcher has seen the dry run and said yes
+```
+
 ### 0.3 Lite configuration (smaller generator, same protocol)
 
 Use a lite config when the full-size generator would cost more H100-hours than
