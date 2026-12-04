@@ -296,7 +296,6 @@ def test_r2_record_is_reproducible_and_leaves_gen_ppl_unchanged(tmp_path: Path) 
     assert not r2_path.exists()
     run(True)
     first = _record(r2_path)
-    assert (eval_dir / "r2" / "step_000005.json").is_file()
     assert [_record(path) for path in shards] == without
     run(True)
     assert _record(r2_path)["r2"] == first["r2"]
@@ -409,3 +408,25 @@ def test_gen_ppl_loaders_and_merge_never_read_eval_r2(tmp_path: Path) -> None:
     assert len(points) == 1 and "r2" not in points[0]
     rows, _ = paper_results.table_rows(results, [("arm", "run_a")])
     assert rows[0]["record"]["ppl_mean"] is not None and "r2" not in rows[0]["record"]
+
+
+def test_regular_eval_writes_r2_for_the_final_milestone_only(tmp_path: Path) -> None:
+    """The seed-0 task's wall is sized for sampling: R2 there covers the final milestone
+    (the one Figure B reads); --r2_only covers every checkpoint it is given."""
+    cfg, tok_ckpt, ckpt, results = _staged(tmp_path)
+    early = ckpt.parent / "milestone_050.pt"
+    state = torch.load(ckpt, map_location="cpu")
+    state.update(step=4, milestone=0.5, gen_positions=5 * 4 * cfg.L)
+    torch.save(state, early)
+    data = _data(tmp_path / "data", cfg)
+    r2_dir = results / "run_a" / "eval" / "r2"
+    run_eval(cfg, run_id="run_a", tokenizer_ckpt=tok_ckpt, results_dir=results,
+             data_dir=data, n_samples=2, n_seeds=2, seeds=[0], ckpt_paths=[early, ckpt],
+             decode_fn=_decode_fn, scorer=_FakeScorer(), gpt2_tokenizer=_FakeGPT2Tokenizer(),
+             device=torch.device("cpu"), r2=True, r2_sequences=N_SEQ, r2_batch=4)
+    assert sorted(p.name for p in r2_dir.iterdir()) == ["step_000010.json"]
+    run_eval(cfg, run_id="run_a", tokenizer_ckpt=tok_ckpt, results_dir=results,
+             data_dir=data, ckpt_paths=[early, ckpt], device=torch.device("cpu"),
+             r2_only=True, r2_sequences=N_SEQ, r2_batch=4)
+    assert sorted(p.name for p in r2_dir.iterdir()) == ["step_000005.json",
+                                                        "step_000010.json"]

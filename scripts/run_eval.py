@@ -25,10 +25,11 @@ seed array can run in parallel; ``--merge`` folds the shards of each step into
 its aggregate file without rescoring.
 
 Per-level R2 (TASKS E7b, ``jncm.eval.r2``): for a ``regress`` or ``flow`` head the
-task that holds seed 0 also writes ``results/<run_id>/eval/r2/step_<n>.json`` (one
-writer per checkpoint, its own RNG, so Gen PPL is unchanged); ``--no_r2`` skips it,
-``--r2_only`` writes only those records (no sampling, no GPT-2), and ``--final`` never
-writes them. They need the held-out ``<data_dir>/val.bin``.
+task that holds seed 0 also writes ``results/<run_id>/eval/r2/step_<n>.json`` for the
+final milestone only (one writer, its own RNG, so Gen PPL is unchanged; the eval wall
+stays sized for sampling); ``--no_r2`` skips it, ``--r2_only`` writes only those records
+for every checkpoint given (no sampling, no GPT-2), and ``--final`` never writes them.
+They need the held-out ``<data_dir>/val.bin``.
 
 ``--final`` (T4.16) writes the SPEC 10.4 final eval (the final milestone again,
 1024 samples x 5 seeds) into ``results/<run_id>/eval/final/`` instead, so the
@@ -470,7 +471,8 @@ def run_eval(
 
     ``final=True`` (T4.16) writes into ``eval/final/`` and needs ``ckpt_paths``.
     ``r2=True`` (TASKS E7b) adds ``eval/r2/step_<n>.json`` for a regress or flow head
-    when ``seeds`` holds 0 and ``final`` is off; ``r2_only=True`` writes only those.
+    at the final milestone (``milestone == 1.0``) when ``seeds`` holds 0 and ``final``
+    is off; ``r2_only=True`` writes only those, for every checkpoint.
     """
     if r2_only and final:
         raise ValueError("--r2_only writes eval/r2/ only; it cannot be combined with --final")
@@ -515,7 +517,10 @@ def run_eval(
                 f"--r2_only needs a regress or flow head; {checkpoint} has "
                 f"{model_cfg.generator.head!r}"
             )
-        if write_r2 and r2_eval.r2_applies(model_cfg) and r2_tokens is None:
+        r2_here = write_r2 and r2_eval.r2_applies(model_cfg) and (
+            r2_only or float(state.get("milestone") or 0.0) == 1.0
+        )
+        if r2_here and r2_tokens is None:
             r2_tokens = r2_eval.heldout_tokens(
                 data_dir, L=model_cfg.L, V=model_cfg.V, n=r2_sequences
             )
@@ -586,7 +591,7 @@ def run_eval(
                     f" (conservative {aggregate['total_positions_conservative']})"
                 )
             print(line)
-        if write_r2 and r2_eval.r2_applies(model_cfg):
+        if r2_here:
             written.append(_write_r2(model_cfg, tokenizer, backbone, head, state, checkpoint,
                                      run_id, run_dir, r2_tokens, r2_batch, device_obj))
     return written

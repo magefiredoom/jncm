@@ -47,6 +47,8 @@ from scripts.paper_results import DAGGER, PILOT_PREFIXES  # noqa: E402
 
 R2_DIR = "r2"  # results/<run>/eval/r2/ (jncm.eval.r2.R2_DIR; not imported, no torch here)
 NOT_LOGGED = "not logged"
+# Settings that change what R2 measures; arms drawn on one axis must agree on them.
+R2_SETTINGS = ("r2_n_sequences", "r2_split", "r2_corruption", "r2_channel_noise")
 TRAINING_ONLY = "training-batch R2 only, not drawn"
 RECON_ARMS = [("vq", "tok_vq_10k"), ("continuous", "tok_noisy_10k")]
 R2_ARMS = [
@@ -149,10 +151,24 @@ def collect_r2(results_dir: Path, arms: list[tuple[str, str]]) -> list[dict[str,
             "values": None if record is None else [float(v) for v in record["r2"]],
             "step": None if record is None else record.get("step"),
             "missing": missing,
+            "settings": {} if record is None else {
+                key: record[key] for key in R2_SETTINGS + ("r2_flow_draws",) if key in record},
             "reasons": reasons_for(results_dir, run_id),
             "color": COLORS.get(label, EXTRA_COLORS[index % len(EXTRA_COLORS)]),
         })
     return entries
+
+
+def check_r2_settings(entries: list[dict[str, Any]]) -> None:
+    """Raise when the drawn arms were measured differently (Q21 settings); flow draws
+    are compared only between arms that record them (the flow arms)."""
+    drawn = [e for e in entries if e["values"] is not None]
+    for key in R2_SETTINGS + ("r2_flow_draws",):
+        seen = {e["run_id"]: e["settings"].get(key) for e in drawn
+                if key in R2_SETTINGS or key in e["settings"]}
+        if len(set(map(repr, seen.values()))) > 1:
+            raise ValueError(f"R2 records disagree on {key}: {seen}; re-run them with one "
+                             "setting (run_eval.py --r2_only) before drawing them together")
 
 
 def _draw(ax: Any, entries: list[dict[str, Any]]) -> list[str]:
@@ -228,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     recon = collect(args.results, override(RECON_ARMS, args.recon), "acc_cum")
     r2 = collect_r2(args.results, override(R2_ARMS, args.r2))
+    check_r2_settings(r2)
     placeholder = plot(recon, r2, args.out)
     print(markdown("acc_cum", recon))
     print(markdown("r2", r2))

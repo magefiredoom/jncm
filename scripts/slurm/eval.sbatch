@@ -61,9 +61,11 @@
 # Per-level R2 (TASKS E7b): for a regress or flow head (HEAD=regress|flow, or a
 # joint JEPA checkpoint) the array task with seed 0 also writes
 # results/<RUN_ID>/eval/r2/step_<n>.json from the first 1024 windows of
-# data/tinystories/val.bin (a missing file fails the task); FINAL=1 writes none.
-# R2_ONLY=1 runs only that pass over the milestones (or CKPT): no sampling, no
-# GPT-2, no seeds, so finished runs get R2 afterwards; submit it with --array=0-0.
+# data/tinystories/val.bin (a missing file fails the task); FINAL=1 writes none. It
+# writes R2 for the final milestone only (the eval wall stays sized for sampling).
+# R2_ONLY=1 runs only that pass over every milestone (or CKPT): no sampling, no
+# GPT-2, no seeds, so finished runs get R2 afterwards. Submit it with --array=0-0;
+# under the default --array=0-4 the tasks other than 0 exit 0 without running.
 # R2_ONLY is 0 or 1, refuses HEAD=ce and cannot be combined with FINAL=1.
 #
 # Account and partition are deliberately absent from this file (SPEC 7): Slurm
@@ -176,6 +178,10 @@ if [[ "${final}" == 1 ]]; then
   cmd+=(--final)
 fi
 if [[ "${r2_only}" == 1 ]]; then
+  if [[ "${seed}" != 0 ]]; then
+    echo "R2_ONLY=1: array task ${seed} skipped; only task 0 writes eval/r2/ (submit with --array=0-0)"
+    exit 0
+  fi
   cmd+=(--r2_only)
   echo "Running: ${cmd[*]}"
   "${cmd[@]}"

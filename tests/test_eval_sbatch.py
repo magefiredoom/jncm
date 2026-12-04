@@ -334,3 +334,16 @@ def test_r2_only_and_final_together_are_rejected(tmp_path: Path) -> None:
     assert result.returncode == 2
     assert "R2_ONLY" in result.stderr and "FINAL" in result.stderr
     assert "PYTHON_ARGS" not in result.stdout
+
+
+def test_r2_only_writes_from_array_task_0_only(tmp_path: Path) -> None:
+    """One writer per eval/r2/ file: under the template's default --array=0-4 the other
+    tasks exit 0 without running anything."""
+    root = _fixture_repo(tmp_path)
+
+    result = _run_eval_sbatch(root, {"R2_ONLY": "1", "HEAD": "flow",
+                                     "SLURM_ARRAY_TASK_ID": "1"})
+
+    assert result.returncode == 0, result.stderr
+    assert "PYTHON_ARGS" not in result.stdout
+    assert "task 1" in result.stdout and "R2_ONLY" in result.stdout

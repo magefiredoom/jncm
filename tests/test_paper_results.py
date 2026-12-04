@@ -234,14 +234,14 @@ def test_joint_row_without_a_tokenizer_count_says_so(tmp_path: Path) -> None:
 
 
 def _r2_eval(root: Path, run_id: str, steps_r2: dict[int, list[float]], *,
-             joint: bool = False) -> None:
+             joint: bool = False, **settings) -> None:
     """TASKS E7b eval-time R2 records under results/<run>/eval/r2/."""
     r2_dir = root / run_id / "eval" / "r2"
     r2_dir.mkdir(parents=True, exist_ok=True)
     for step, values in steps_r2.items():
         (r2_dir / f"step_{step:06d}.json").write_text(json.dumps(
             {"run_id": run_id, "step": step, "r2": values, "r2_source": "eval",
-             "joint": joint}), encoding="utf-8")
+             "joint": joint, **settings}), encoding="utf-8")
 
 
 def test_fig_b_reads_last_acc_cum_and_eval_r2_and_lists_unlogged(tmp_path: Path,
@@ -305,3 +305,26 @@ def test_fig_b_malformed_metrics_raise(tmp_path: Path) -> None:
     (tmp_path / "tok_vq_10k" / "metrics.jsonl").write_text("{bad\n", encoding="utf-8")
     with pytest.raises(json.JSONDecodeError):
         plot_fig_b.main(["--results", str(tmp_path), "--out", str(tmp_path / "b.png")])
+
+
+@pytest.mark.parametrize("a,b", [
+    ({"r2_n_sequences": 64}, {"r2_n_sequences": 1024}),
+    ({"r2_corruption": "none"}, {"r2_corruption": "swap"}),
+    ({"r2_flow_draws": 1}, {"r2_flow_draws": 16}),
+])
+def test_fig_b_refuses_arms_measured_with_different_r2_settings(tmp_path: Path, a: dict,
+                                                                b: dict) -> None:
+    _metrics(tmp_path, "tok_noisy_10k", [{"step": 2, "acc_cum": [0.2, 0.98]}])
+    _r2_eval(tmp_path, "gen_noisy_flow_dev", {10000: [0.4, 0.7]}, **a)
+    _r2_eval(tmp_path, "jepa_base_dev", {10000: [0.5, 0.8]}, joint=True, **b)
+    with pytest.raises(ValueError, match=next(iter(a))):
+        plot_fig_b.main(["--results", str(tmp_path), "--out", str(tmp_path / "b.png")])
+
+
+def test_fig_b_compares_flow_draws_only_between_flow_arms(tmp_path: Path, capsys) -> None:
+    """A regress record has no r2_flow_draws; that alone is not a mismatch."""
+    _metrics(tmp_path, "tok_noisy_10k", [{"step": 2, "acc_cum": [0.2, 0.98]}])
+    _r2_eval(tmp_path, "gen_noisy_flow_dev", {10000: [0.4, 0.7]}, r2_n_sequences=1024,
+             r2_flow_draws=1)
+    _r2_eval(tmp_path, "gen_noisy_regress_dev", {10000: [0.1, 0.6]}, r2_n_sequences=1024)
+    assert plot_fig_b.main(["--results", str(tmp_path), "--out", str(tmp_path / "b.png")]) == 0
