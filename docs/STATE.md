@@ -196,6 +196,8 @@ Nibi has its own Slurm accounting, so FIR's fair-share does not count there; onl
 
 The run id stays `pilot_gen_vq_ce` on Nibi, because `launch_phase.sh full` there sizes E9's chunks from the latest matching pilot record. The same id already exists locally and on FIR, so its records come back under a separate local path when pulled. Go/no-go as RUNBOOK 0.1, and compare `train_sec_per_step` with FIR's packed 2.94 (E2, 5018534).
 
+Nibi's checkout was then fast-forwarded to `9642967` (researcher's "Push them"; `git status --short --untracked-files=no` -> 0 lines; `git diff --name-only HEAD origin/main` -> RUNBOOK, PLAN_2026-12-01, STATE, TASKS, `scripts/launch_phase.sh`, `tests/test_launch_phase.py`; `git pull --ff-only`). No file the pilot jobs run changed, so E9's `--seed` option is available there for its dry run.
+
 ## VERIFIED (command + last lines of output)
 
 ### E9 seed option in the launch kit - VERIFIED 2026-12-02 (local, Git Bash; not on any cluster)
