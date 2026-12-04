@@ -5,6 +5,7 @@ Last updated: 2026-11-20 (FIR is back; driven through the user's `newFir` zellij
 Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
+- **2026-12-03:** the g0 dev pilot is submitted on Nibi (29444905 to 29444907; "FIR jobs", Nibi subsection), the first jncm job there. E9's seed option is in (`acf0cf5`); its Nibi dry run and submission wait for this pilot and the researcher. FIR: all 19 jncm jobs PENDING at the last poll (11-30 00:38 MST).
 - **2026-12-01:** full review and research plan in `docs/PLAN_2026-12-01.md`. Tests: `.venv/Scripts/python.exe -m pytest -q -m "not slow" -p no:cacheprovider` at `687e8bb` -> `586 passed, 1 skipped, 5 deselected in 414.13s` (VERIFIED). The ICLR 2027 workshop acceptances are on Dec 7 per the official call, not Nov 29. Its section 6 decisions are pending with the researcher; TASKS is unchanged until they are answered. Compute: `D:\code\FIR_COMPUTE_PLAN.md` and `D:\code\RESUME_BRIEF_2026-12-01.md`.
 - **2026-11-26, evening (the bullets below are older):**
   - **Plan of 2026-11-26 (the researcher, through the cloud project; DECISIONS 9; tasks in TASKS):**
@@ -180,6 +181,20 @@ The 1024 x 5 final evals (SPEC 10.4, `CKPT`) are not submitted yet. Each needs i
 - Until then, submit no 1024-sample eval.
 
 **Polls 2026-11-25 23:12 to 2026-11-26 19:28 MST (agent, read-only, `newFir` pane `terminal_0`):** no state change. All 15 chain jobs and the 4 merges were PENDING at every poll (last ones 10:22 and 19:28 on 11-26). There was no poll from 03:08 to 08:22 (the PC slept). Between 10:22 and 11:40 the SSH session in the pane dropped (the pane showed the local Windows prompt) and the D: drive holding this repo went offline. The researcher reconnected both (MFA) before 19:27. The channel was proved again at 19:27 (`hostname` -> `login2`, echoed token). From then on, the four chain heads 5086495 (G0), 5088619 (flow), 5088622 (regress) and 5088657 (JEPA) show `ReqNodeNotAvail, UnavailableNodes:fc[10520,10611,10618]` in place of `Priority`. The poller does not log reasons, so the time of the change is unknown. The other 15 jobs show `Dependency`. Repo after the outage: tree clean and `git diff --stat origin/main HEAD` reads all 4 unpushed commits (11 files). Finding in the agent's own poller (a scratchpad script, nothing tracked): from 23:12 on 11-25 two copies ran, because the 15-job copy was not stopped when the 19-job copy started, so FIR was polled every 10 min, not 20. Its check for a local prompt also had a regex bug, so it woke after 30 min of "pane busy" checks, not at once. Both are fixed: a pid lock now refuses a second copy, and the pattern was tested against a local `C:\...>` prompt and the FIR prompt. A single poller runs again from 19:28 at a 20-minute interval.
+
+**Polls 2026-11-28 15:20 to 2026-11-30 00:38 MST:** all 19 jobs PENDING at every poll. On 11-30 at 09:44 the pane showed the local Windows prompt again and D: was offline; the researcher reconnected both. The poller restarted on 12-03 at 22:07. The other project's job in the shared pane (bitwise) logged `FINISHED all 8,500 steps` at 09:29 on 12-03.
+
+### Nibi (second cluster), g0 dev pilot submitted 2026-12-03 22:10 MST (00:10 EST on 12-04) at `687e8bb` (agent; `D:\code\RESUME_BRIEF_2026-12-01.md` Task A; researcher's approval "Submit it" after the dry run)
+
+Nibi has its own Slurm accounting, so FIR's fair-share does not count there; only E9 and this pilot are planned for it, and the FIR chains stay where they are. Checkout `~/jncm` at `687e8bb` (`git status --short` -> `?? results`), results under `/scratch/$USER/jncm/results`, zellij pane `nibi` (clock EST). Neither `SETS`, `GEN_PPL`, `N_SAMPLES`, `N_SEEDS` nor `SBATCH_GRES` was set, and no `results/pilot_gen_vq_ce` existed there. Command (after the dry run): `cd ~/jncm && module load python/3.12 && source site.env && source .venv/bin/activate && scripts/launch_phase.sh g0 pilot --wall=00:30:00 --submit` -> `REUSE tok_vq_10k`, plan 2 GPU jobs (1.00 requested GPU-hour) plus 1 CPU merge.
+
+| Job ID | Run ID | STEPS | Time limit | Notes | State (00:10 EST) |
+| --- | --- | --- | --- | --- | --- |
+| 29444905 | `pilot_gen_vq_ce` (Nibi) | 300 | 00:30:00 | gen, `--gres=gpu:h100:1`, `GEN_PPL=1` | PENDING `Priority` |
+| 29444906 | `pilot_gen_vq_ce` (Nibi) eval | - | 00:30:00 | array 0-0, `N_SAMPLES=32`, `N_SEEDS=1`, `afterany:29444905` | PENDING `Dependency` |
+| 29444907 | `pilot_gen_vq_ce` (Nibi) merge | - | 00:15:00 | CPU, `afterok:29444906` | PENDING `Dependency` |
+
+The run id stays `pilot_gen_vq_ce` on Nibi, because `launch_phase.sh full` there sizes E9's chunks from the latest matching pilot record. The same id already exists locally and on FIR, so its records come back under a separate local path when pulled. Go/no-go as RUNBOOK 0.1, and compare `train_sec_per_step` with FIR's packed 2.94 (E2, 5018534).
 
 ## VERIFIED (command + last lines of output)
 
