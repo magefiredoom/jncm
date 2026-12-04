@@ -58,6 +58,13 @@
 # the same step survives. It needs CKPT=results/<RUN_ID>/ckpt/milestone_100.pt,
 # and can run before the 256-sample merge. chain.sh --merge-after passes FINAL=1
 # on to merge.sbatch, which then merges eval/final/ only. FINAL is 0 or 1.
+# Per-level R2 (TASKS E7b): for a regress or flow head (HEAD=regress|flow, or a
+# joint JEPA checkpoint) the array task with seed 0 also writes
+# results/<RUN_ID>/eval/r2/step_<n>.json from the first 1024 windows of
+# data/tinystories/val.bin (a missing file fails the task); FINAL=1 writes none.
+# R2_ONLY=1 runs only that pass over the milestones (or CKPT): no sampling, no
+# GPT-2, no seeds, so finished runs get R2 afterwards; submit it with --array=0-0.
+# R2_ONLY is 0 or 1, refuses HEAD=ce and cannot be combined with FINAL=1.
 #
 # Account and partition are deliberately absent from this file (SPEC 7): Slurm
 # does not expand shell variables in #SBATCH lines, so they come from the sbatch
@@ -94,6 +101,19 @@ fi
 final="${FINAL:-0}"
 if [[ "${final}" != 0 && "${final}" != 1 ]]; then
   echo "ERROR: FINAL must be 0 or 1, got '${FINAL}'" >&2
+  exit 2
+fi
+r2_only="${R2_ONLY:-0}"
+if [[ "${r2_only}" != 0 && "${r2_only}" != 1 ]]; then
+  echo "ERROR: R2_ONLY must be 0 or 1, got '${R2_ONLY}'" >&2
+  exit 2
+fi
+if [[ "${r2_only}" == 1 && "${final}" == 1 ]]; then
+  echo "ERROR: R2_ONLY=1 writes eval/r2/ only and cannot be combined with FINAL=1" >&2
+  exit 2
+fi
+if [[ "${r2_only}" == 1 && "${HEAD:-}" == ce ]]; then
+  echo "ERROR: R2_ONLY=1 needs a regress or flow head (the ce head has no R2), got HEAD=ce" >&2
   exit 2
 fi
 if [[ "${final}" == 1 && -z "${CKPT:-}" ]]; then
@@ -154,6 +174,12 @@ if [[ -n "${CKPT:-}" ]]; then
 fi
 if [[ "${final}" == 1 ]]; then
   cmd+=(--final)
+fi
+if [[ "${r2_only}" == 1 ]]; then
+  cmd+=(--r2_only)
+  echo "Running: ${cmd[*]}"
+  "${cmd[@]}"
+  exit 0
 fi
 cmd+=(
   --seeds "${seed}"

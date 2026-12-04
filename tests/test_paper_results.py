@@ -233,12 +233,24 @@ def test_joint_row_without_a_tokenizer_count_says_so(tmp_path: Path) -> None:
     assert "n_params_tokenizer" in note and "not logged" in note
 
 
-def test_fig_b_reads_last_acc_cum_and_r2_and_lists_unlogged(tmp_path: Path, capsys) -> None:
+def _r2_eval(root: Path, run_id: str, steps_r2: dict[int, list[float]], *,
+             joint: bool = False) -> None:
+    """TASKS E7b eval-time R2 records under results/<run>/eval/r2/."""
+    r2_dir = root / run_id / "eval" / "r2"
+    r2_dir.mkdir(parents=True, exist_ok=True)
+    for step, values in steps_r2.items():
+        (r2_dir / f"step_{step:06d}.json").write_text(json.dumps(
+            {"run_id": run_id, "step": step, "r2": values, "r2_source": "eval",
+             "joint": joint}), encoding="utf-8")
+
+
+def test_fig_b_reads_last_acc_cum_and_eval_r2_and_lists_unlogged(tmp_path: Path,
+                                                                  capsys) -> None:
     _metrics(tmp_path, "tok_vq_10k", [{"step": 1, "acc_cum": [0.0, 0.0]},
                                       {"step": 2, "acc_cum": [0.1, 0.99]}])
     _metrics(tmp_path, "tok_noisy_10k", [{"step": 2, "acc_cum": [0.2, 0.98]}])
-    _metrics(tmp_path, "pilot_jepa_base",
-             [{"step": 5, "r2": [0.1, 0.5]}, {"step": 9, "loss": 1.0}], done=False)
+    _metrics(tmp_path, "pilot_jepa_base", [{"step": 9, "loss": 1.0}], done=False)
+    _r2_eval(tmp_path, "pilot_jepa_base", {5: [0.1, 0.5]}, joint=True)
     _metrics(tmp_path, "gen_noisy_flow_dev", [{"step": 5, "per_level_loss": [1, 2]}])
     out = tmp_path / "b.png"
     assert plot_fig_b.main(["--results", str(tmp_path), "--out", str(out),
@@ -249,6 +261,43 @@ def test_fig_b_reads_last_acc_cum_and_r2_and_lists_unlogged(tmp_path: Path, caps
     assert "| JEPA (base) † | `pilot_jepa_base` | 5 | 0.100 | 0.500 |" in printed
     assert "`gen_noisy_flow_dev` | - | not logged" in printed
     assert "(PLACEHOLDER)" in printed
+
+
+def test_fig_b_takes_the_latest_eval_r2_step(tmp_path: Path, capsys) -> None:
+    _metrics(tmp_path, "tok_vq_10k", [{"step": 2, "acc_cum": [0.1, 0.99]}])
+    _metrics(tmp_path, "gen_noisy_regress_dev", [{"step": 10, "loss": 1.0}])
+    _r2_eval(tmp_path, "gen_noisy_regress_dev", {1000: [0.0, 0.2], 10000: [-0.3, 0.6]})
+    assert plot_fig_b.main(["--results", str(tmp_path), "--out", str(tmp_path / "b.png")]) == 0
+    printed = capsys.readouterr().out
+    assert ("| continuous + regression | `gen_noisy_regress_dev` | 10000 | -0.300 | 0.600 |"
+            in printed)
+
+
+def test_fig_b_keeps_the_training_batch_r2_apart(tmp_path: Path, capsys) -> None:
+    """Review M3 / TASKS E7b: JEPA's training-batch R2 (moving EMA targets, corrupted
+    chain) never shares the axis with the staged eval-time R2."""
+    _metrics(tmp_path, "tok_noisy_10k", [{"step": 2, "acc_cum": [0.2, 0.98]}])
+    _metrics(tmp_path, "gen_noisy_flow_dev", [{"step": 10, "loss": 1.0}])
+    _r2_eval(tmp_path, "gen_noisy_flow_dev", {10000: [0.4, 0.7]})
+    _metrics(tmp_path, "jepa_base_dev", [{"step": 5, "r2": [0.9, 0.95]}])
+    assert plot_fig_b.main(["--results", str(tmp_path), "--out", str(tmp_path / "b.png")]) == 0
+    printed = capsys.readouterr().out
+    assert "| continuous + flow | `gen_noisy_flow_dev` | 10000 | 0.400 | 0.700 |" in printed
+    jepa = next(line for line in printed.splitlines() if "`jepa_base_dev`" in line)
+    assert "training-batch R2 only" in jepa and "0.900" not in jepa
+    entries = plot_fig_b.collect_r2(tmp_path, [("JEPA (base)", "jepa_base_dev")])
+    assert entries[0]["values"] is None
+    assert entries[0]["missing"] == plot_fig_b.TRAINING_ONLY
+
+
+def test_fig_b_refuses_an_r2_record_from_another_source(tmp_path: Path) -> None:
+    _metrics(tmp_path, "gen_noisy_flow_dev", [{"step": 10, "loss": 1.0}])
+    r2_dir = tmp_path / "gen_noisy_flow_dev" / "eval" / "r2"
+    r2_dir.mkdir(parents=True)
+    (r2_dir / "step_010000.json").write_text(json.dumps(
+        {"step": 10000, "r2": [0.1, 0.2], "r2_source": "train"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="r2_source"):
+        plot_fig_b.collect_r2(tmp_path, [("continuous + flow", "gen_noisy_flow_dev")])
 
 
 def test_fig_b_malformed_metrics_raise(tmp_path: Path) -> None:

@@ -88,7 +88,7 @@ def _run_eval_sbatch(
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"TOKENIZER", "RUN_ID", "HEAD", "CKPT", "GPT2_MODEL_PATH", "GPT2_LARGE_PATH", "SLURM_SUBMIT_DIR", "SLURM_ARRAY_TASK_ID", "FINAL", "N_SAMPLES"}
+        if key not in {"TOKENIZER", "RUN_ID", "HEAD", "CKPT", "GPT2_MODEL_PATH", "GPT2_LARGE_PATH", "SLURM_SUBMIT_DIR", "SLURM_ARRAY_TASK_ID", "FINAL", "N_SAMPLES", "R2_ONLY"}
     }
     env.update({"SLURM_SUBMIT_DIR": str(root), "RUN_ID": "fake_run"})
     env.update(extra_env)
@@ -290,3 +290,47 @@ def test_without_final_no_final_flag_and_256_samples(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "--final" not in result.stdout
     assert "--n_samples 256" in result.stdout
+
+
+def test_r2_only_runs_only_the_r2_pass(tmp_path: Path) -> None:
+    """TASKS E7b: R2_ONLY=1 writes eval/r2/ from the milestones (run_eval --r2_only),
+    without sampling, GPT-2 or seeds, so finished runs can get R2 afterwards."""
+    root = _fixture_repo(tmp_path)
+
+    result = _run_eval_sbatch(root, {"R2_ONLY": "1", "HEAD": "flow"})
+
+    assert result.returncode == 0, result.stderr
+    assert " --r2_only" in result.stdout and "--head flow" in result.stdout
+    for flag in ("--seeds", "--n_samples", "--n_seeds", "--gpt2", "--final"):
+        assert flag not in result.stdout, flag
+
+
+def test_without_r2_only_no_r2_only_flag(tmp_path: Path) -> None:
+    root = _fixture_repo(tmp_path)
+
+    result = _run_eval_sbatch(root, {"R2_ONLY": "0", "HEAD": "flow"})
+
+    assert result.returncode == 0, result.stderr
+    assert "--r2_only" not in result.stdout and "--seeds 0" in result.stdout
+
+
+@pytest.mark.parametrize("extra", [{"R2_ONLY": "yes"}, {"R2_ONLY": "2"},
+                                   {"R2_ONLY": "1", "HEAD": "ce"}])
+def test_r2_only_rejects_bad_values_and_the_ce_head(tmp_path: Path, extra: dict) -> None:
+    root = _fixture_repo(tmp_path)
+
+    result = _run_eval_sbatch(root, extra)
+
+    assert result.returncode == 2
+    assert "R2_ONLY" in result.stderr
+    assert "PYTHON_ARGS" not in result.stdout
+
+
+def test_r2_only_and_final_together_are_rejected(tmp_path: Path) -> None:
+    root = _fixture_repo(tmp_path)
+
+    result = _run_eval_sbatch(root, _final_env(root, R2_ONLY="1", HEAD="flow"))
+
+    assert result.returncode == 2
+    assert "R2_ONLY" in result.stderr and "FINAL" in result.stderr
+    assert "PYTHON_ARGS" not in result.stdout

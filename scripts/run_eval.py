@@ -24,6 +24,12 @@ per-seed shard (``step_<n>.seed_<i>.json``) is written for every seed so a Slurm
 seed array can run in parallel; ``--merge`` folds the shards of each step into
 its aggregate file without rescoring.
 
+Per-level R2 (TASKS E7b, ``jncm.eval.r2``): for a ``regress`` or ``flow`` head the
+task that holds seed 0 also writes ``results/<run_id>/eval/r2/step_<n>.json`` (one
+writer per checkpoint, its own RNG, so Gen PPL is unchanged); ``--no_r2`` skips it,
+``--r2_only`` writes only those records (no sampling, no GPT-2), and ``--final`` never
+writes them. They need the held-out ``<data_dir>/val.bin``.
+
 ``--final`` (T4.16) writes the SPEC 10.4 final eval (the final milestone again,
 1024 samples x 5 seeds) into ``results/<run_id>/eval/final/`` instead, so the
 256-sample record of the same step survives; ``--merge --final`` merges only that
@@ -38,6 +44,8 @@ Usage:
         --tokenizer results/tok_vq_dev/ckpt/latest.pt \\
         --ckpt results/gen_vq_ce_dev/ckpt/milestone_100.pt
     python scripts/run_eval.py --run_id gen_vq_ce_dev --merge --final
+    python scripts/run_eval.py --run_id gen_noisy_flow_dev --head flow --r2_only \\
+        --tokenizer results/tok_noisy_dev/ckpt/latest.pt
 """
 
 from __future__ import annotations
@@ -66,6 +74,7 @@ from jncm.eval.genppl import (  # noqa: E402
     require_gpt2_weights,
     unigram_entropy,
 )
+from jncm.eval import r2 as r2_eval  # noqa: E402
 from jncm.generator.backbone import GeneratorBackbone
 from jncm.generator.heads import LevelHead
 from jncm.generator.sample import sample_tokens
@@ -452,11 +461,19 @@ def run_eval(
     gpt2_tokenizer: Any = None,
     device: str | torch.device = "cpu",
     final: bool = False,
+    r2: bool = False,
+    r2_only: bool = False,
+    r2_sequences: int = r2_eval.R2_SEQUENCES,
+    r2_batch: int = r2_eval.R2_BATCH,
 ) -> list[Path]:
     """Evaluate milestone checkpoints and write the eval JSON files.
 
     ``final=True`` (T4.16) writes into ``eval/final/`` and needs ``ckpt_paths``.
+    ``r2=True`` (TASKS E7b) adds ``eval/r2/step_<n>.json`` for a regress or flow head
+    when ``seeds`` holds 0 and ``final`` is off; ``r2_only=True`` writes only those.
     """
+    if r2_only and final:
+        raise ValueError("--r2_only writes eval/r2/ only; it cannot be combined with --final")
     if n_samples < 1:
         raise ValueError(f"n_samples must be >= 1, got {n_samples}")
     if final and ckpt_paths is None:
@@ -467,7 +484,8 @@ def run_eval(
     seed_everything(cfg.seed)
     run_dir = Path(results_dir) / run_id
     eval_dir = run_dir / "eval" / FINAL_DIR if final else run_dir / "eval"
-    eval_dir.mkdir(parents=True, exist_ok=True)
+    if not r2_only:
+        eval_dir.mkdir(parents=True, exist_ok=True)
     device_obj = torch.device(device)
 
     seed_list = (
@@ -480,8 +498,11 @@ def run_eval(
         if ckpt_paths is not None
         else discover_milestones(run_dir)
     )
-    if decode_fn is None:
+    if decode_fn is None and not r2_only:
         decode_fn = build_decode_fn(Path(data_dir) / "tokenizer.json")
+    # One R2 writer per checkpoint: the seed-0 task (TASKS E7b), never --final.
+    write_r2 = r2_only or (r2 and not final and 0 in seed_list)
+    r2_tokens: torch.Tensor | None = None
 
     shared_tokenizer: MultiscaleTokenizer | None = None
 
@@ -489,7 +510,19 @@ def run_eval(
     for checkpoint in ckpts:
         state = torch.load(checkpoint, map_location="cpu")
         model_cfg = resolve_checkpoint_config(cfg, state, Path(checkpoint))
-        refuse_other_sample_count(eval_dir, int(state["step"]) + 1, seed_list, n_samples)
+        if r2_only and not r2_eval.r2_applies(model_cfg):
+            raise ValueError(
+                f"--r2_only needs a regress or flow head; {checkpoint} has "
+                f"{model_cfg.generator.head!r}"
+            )
+        if write_r2 and r2_eval.r2_applies(model_cfg) and r2_tokens is None:
+            r2_tokens = r2_eval.heldout_tokens(
+                data_dir, L=model_cfg.L, V=model_cfg.V, n=r2_sequences
+            )
+        if not r2_only:
+            refuse_other_sample_count(
+                eval_dir, int(state["step"]) + 1, seed_list, n_samples
+            )
         if is_joint_checkpoint(state):
             tokenizer = tokenizer_from_joint_checkpoint(state, model_cfg)
         else:
@@ -510,6 +543,10 @@ def run_eval(
         backbone.to(device_obj).eval()
         head.to(device_obj).eval()
 
+        if r2_only:
+            written.append(_write_r2(model_cfg, tokenizer, backbone, head, state, checkpoint,
+                                     run_id, run_dir, r2_tokens, r2_batch, device_obj))
+            continue
         seed_records, aggregate = evaluate_checkpoint(
             cfg=model_cfg,
             tokenizer=tokenizer,
@@ -549,7 +586,46 @@ def run_eval(
                     f" (conservative {aggregate['total_positions_conservative']})"
                 )
             print(line)
+        if write_r2 and r2_eval.r2_applies(model_cfg):
+            written.append(_write_r2(model_cfg, tokenizer, backbone, head, state, checkpoint,
+                                     run_id, run_dir, r2_tokens, r2_batch, device_obj))
     return written
+
+
+def _write_r2(
+    cfg: Config,
+    tokenizer: MultiscaleTokenizer,
+    backbone: GeneratorBackbone,
+    head: LevelHead,
+    state: dict[str, Any],
+    checkpoint: str | Path,
+    run_id: str,
+    run_dir: Path,
+    tokens: torch.Tensor | None,
+    batch: int,
+    device: torch.device,
+) -> Path:
+    """Compute and write one checkpoint's ``eval/r2/step_<n>.json`` (TASKS E7b)."""
+    if tokens is None:
+        raise ValueError("the R2 held-out tokens were not loaded")
+    joint = is_joint_checkpoint(state)
+    target_tokenizer = r2_eval.ema_target_tokenizer(state, cfg) if joint else None
+    if target_tokenizer is not None:
+        target_tokenizer = target_tokenizer.to(device)
+    seed = int(cfg.seed)
+    result = r2_eval.per_level_r2(
+        cfg, tokenizer, backbone, head, tokens, joint=joint,
+        target_tokenizer=target_tokenizer,
+        generator=torch.Generator(device=device).manual_seed(seed), batch=batch,
+    )
+    meta = _checkpoint_meta(cfg, state, Path(checkpoint), run_id)
+    record = r2_eval.r2_record(meta, cfg, result, joint=joint,
+                               n_sequences=int(tokens.shape[0]), batch=batch, seed=seed)
+    path = run_dir / "eval" / r2_eval.R2_DIR / f"step_{record['step']:06d}.json"
+    _write_json(path, record)
+    print(f"step {record['step']} R2 per level: "
+          + ", ".join(f"{value:.3f}" for value in record["r2"]) + f" -> {path}")
+    return path
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -618,7 +694,22 @@ def main(argv: list[str] | None = None) -> None:
             "eval/final/; needs --ckpt when scoring"
         ),
     )
+    parser.add_argument(
+        "--no_r2",
+        action="store_true",
+        help="skip the eval-time per-level R2 (TASKS E7b) of a regress or flow head",
+    )
+    parser.add_argument(
+        "--r2_only",
+        action="store_true",
+        help="write only eval/r2/step_<n>.json (no sampling, no GPT-2); not with --final",
+    )
+    parser.add_argument("--r2_sequences", type=int, default=r2_eval.R2_SEQUENCES,
+                        help="held-out windows of val.bin for R2 (the first N)")
+    parser.add_argument("--r2_batch", type=int, default=r2_eval.R2_BATCH)
     args = parser.parse_args(argv)
+    if args.r2_only and (args.no_r2 or args.merge or args.final):
+        parser.error("--r2_only cannot be combined with --no_r2, --merge or --final")
 
     run_dir = Path(args.results) / args.run_id
     eval_dir = run_dir / "eval" / FINAL_DIR if args.final else run_dir / "eval"
@@ -633,6 +724,14 @@ def main(argv: list[str] | None = None) -> None:
     seeds = None
     if args.seeds:
         seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
+    r2_kwargs = {"r2": not args.no_r2, "r2_only": args.r2_only,
+                 "r2_sequences": args.r2_sequences, "r2_batch": args.r2_batch}
+    if args.r2_only:
+        paths = run_eval(cfg, run_id=args.run_id, tokenizer_ckpt=args.tokenizer,
+                         results_dir=args.results, data_dir=args.data_dir,
+                         ckpt_paths=args.ckpts, device=args.device, **r2_kwargs)
+        print(f"wrote {len(paths)} R2 records under {run_dir / 'eval' / r2_eval.R2_DIR}")
+        return
     require_gpt2_weights(args.gpt2)
     scorer = GPT2Scorer(model_path=args.gpt2, device=args.device)
     paths = run_eval(
@@ -649,6 +748,7 @@ def main(argv: list[str] | None = None) -> None:
         gpt2_tokenizer=scorer.tokenizer,
         device=args.device,
         final=args.final,
+        **r2_kwargs,
     )
     print(f"wrote {len(paths)} eval records under {eval_dir}")
 

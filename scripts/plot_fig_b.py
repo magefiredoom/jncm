@@ -9,12 +9,15 @@ given with ``--recon``). ASSUMPTION: "per-level reconstruction accuracy" in the
 draft means this tokenizer metric (SPEC 4.5); a joint run appears only if its
 records carry ``acc_cum``, which ``train_jepa.py`` does not log today.
 
-Right panel, ``r2``: ``R2_k = 1 - MSE_k / Var(t_k)`` (SPEC 8) from the last
-``metrics.jsonl`` record carrying ``r2``. Only the joint trainer logs it (on
-its training batch, against the EMA targets). The staged generators log no
-per-level R2; such arms are listed on the figure as "not logged" rather than
-estimated. The regression head's coarsest-level collapse shows up here once a
-staged R2 source exists.
+Right panel, ``r2``: ``R2_k = 1 - MSE_k / Var(target_k)`` (SPEC 8) at eval time
+(TASKS E7b): the latest ``results/<run>/eval/r2/step_<n>.json`` written by
+``run_eval.py`` on the held-out batch, the same procedure for every arm (frozen
+c_k for the staged arms, t_k for JEPA). The training-batch R2 that ``train_jepa``
+logs in ``metrics.jsonl`` (moving targets, corrupted chain) is never drawn here:
+an arm that has only that one is listed as "training-batch R2 only, not drawn",
+and an arm with neither as "not logged" (review 2026-11-26 M3). A flow's R2 is
+one sampled draw against the target, a regression head's its point prediction;
+the two are not like-for-like (ASSUMPTION, docs/QUESTIONS.md Q21).
 
 Placeholder rules: a run id starting ``pilot_``/``corr_`` or without ``DONE``
 is drawn dashed with a dagger, and the figure carries a PLACEHOLDER banner.
@@ -42,6 +45,9 @@ if __package__ in (None, ""):
 
 from scripts.paper_results import DAGGER, PILOT_PREFIXES  # noqa: E402
 
+R2_DIR = "r2"  # results/<run>/eval/r2/ (jncm.eval.r2.R2_DIR; not imported, no torch here)
+NOT_LOGGED = "not logged"
+TRAINING_ONLY = "training-batch R2 only, not drawn"
 RECON_ARMS = [("vq", "tok_vq_10k"), ("continuous", "tok_noisy_10k")]
 R2_ARMS = [
     ("continuous + flow", "gen_noisy_flow_dev"),
@@ -112,6 +118,43 @@ def collect(results_dir: Path, arms: list[tuple[str, str]], key: str) -> list[di
     return entries
 
 
+def last_eval_r2(run_dir: Path) -> dict[str, Any] | None:
+    """The eval-time R2 record of the latest step under ``eval/r2/``, else None.
+
+    Raises on a record whose ``r2_source`` is not ``eval`` or that has no list ``r2``.
+    """
+    best: dict[str, Any] | None = None
+    for path in sorted((run_dir / "eval" / R2_DIR).glob("step_*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if record.get("r2_source") != "eval" or not isinstance(record.get("r2"), list):
+            raise ValueError(f"{path}: not an eval-time R2 record (r2_source "
+                             f"{record.get('r2_source')!r}, r2 {type(record.get('r2')).__name__})")
+        if best is None or int(record["step"]) > int(best["step"]):
+            best = record
+    return best
+
+
+def collect_r2(results_dir: Path, arms: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """One entry per arm from its eval-time R2 only; ``missing`` says why one is absent."""
+    entries = []
+    for index, (label, run_id) in enumerate(arms):
+        record = last_eval_r2(results_dir / run_id)
+        missing = None
+        if record is None:
+            trained = last_with(results_dir / run_id / "metrics.jsonl", "r2")
+            missing = TRAINING_ONLY if trained is not None else NOT_LOGGED
+        entries.append({
+            "label": label,
+            "run_id": run_id,
+            "values": None if record is None else [float(v) for v in record["r2"]],
+            "step": None if record is None else record.get("step"),
+            "missing": missing,
+            "reasons": reasons_for(results_dir, run_id),
+            "color": COLORS.get(label, EXTRA_COLORS[index % len(EXTRA_COLORS)]),
+        })
+    return entries
+
+
 def _draw(ax: Any, entries: list[dict[str, Any]]) -> list[str]:
     absent = []
     for entry in entries:
@@ -146,7 +189,7 @@ def plot(recon: list[dict[str, Any]], r2: list[dict[str, Any]], out_path: Path) 
     lowest = min([v for e in r2 if e["values"] for v in e["values"]], default=0.0)
     right.set_ylim(min(-0.05, lowest - 0.05), 1.02)
     if missing_r2:
-        right.set_title("no per-level R2 logged: " + ", ".join(missing_r2),
+        right.set_title("no eval-time R2: " + ", ".join(missing_r2),
                         fontsize=6, color="#555555")
     for ax in (left, right):
         if ax.get_legend_handles_labels()[0]:
@@ -168,8 +211,8 @@ def markdown(title: str, entries: list[dict[str, Any]]) -> str:
         f"L{k}" for k in range(1, width + 1)) + " |", "|" + "---|" * (width + 3)]
     for e in entries:
         mark = f" {DAGGER}" if e["reasons"] else ""
-        cells = (["not logged"] + [""] * (width - 1) if e["values"] is None
-                 else [f"{v:.3f}" for v in e["values"]])
+        cells = ([e.get("missing") or NOT_LOGGED] + [""] * (width - 1)
+                 if e["values"] is None else [f"{v:.3f}" for v in e["values"]])
         lines.append(f"| {e['label']}{mark} | `{e['run_id']}` | {e['step'] or '-'} | "
                      + " | ".join(cells) + " |")
     return "\n".join(lines)
@@ -184,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=Path("figures/fig_b_levels.png"))
     args = parser.parse_args(argv)
     recon = collect(args.results, override(RECON_ARMS, args.recon), "acc_cum")
-    r2 = collect(args.results, override(R2_ARMS, args.r2), "r2")
+    r2 = collect_r2(args.results, override(R2_ARMS, args.r2))
     placeholder = plot(recon, r2, args.out)
     print(markdown("acc_cum", recon))
     print(markdown("r2", r2))

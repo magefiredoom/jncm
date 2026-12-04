@@ -545,6 +545,24 @@ python scripts/run_eval.py --run_id gen_noisy_regress_dev --merge
 python scripts/plot_curves.py
 ```
 
+**Per-level R2 (TASKS E7b, Figure B).** For a regress or flow head (and a joint JEPA
+checkpoint) the array task with seed 0 also writes `results/<run>/eval/r2/step_<n>.json`:
+`R2_k` of the predictor on the first 1024 windows of `data/tinystories/val.bin`,
+teacher-forced on the uncorrupted chain (settings in each record; ASSUMPTIONs in
+QUESTIONS Q21). No merge is needed, `FINAL=1` writes none, and a missing `val.bin` fails
+the task. A run evaluated before this code (the E4/E5 chains on FIR) gets its R2
+afterwards from its milestones, without sampling or GPT-2:
+
+```bash
+sbatch --account="$SBATCH_ACCOUNT" --gres=gpu:h100:1 --time=00:30:00 --array=0-0 \
+  --export=ALL,R2_ONLY=1,HEAD=flow,RUN_ID=gen_noisy_flow_dev,TOKENIZER=results/tok_noisy_10k/ckpt/latest.pt \
+  scripts/slurm/eval.sbatch
+```
+
+(`HEAD=regress` likewise; a JEPA run sets neither `HEAD` nor `TOKENIZER`. The 30-minute
+wall is a guess: the cost on a GPU is UNVERIFIED.) `scripts/plot_fig_b.py` reads only
+these records for its right panel.
+
 ### 3.1 Reporting table (fill from the eval JSON; SPEC 6.1)
 
 T1.2 data row is the fixed reference: **Gen PPL 10.80 +/- 0.26, H 4.03 +/-
