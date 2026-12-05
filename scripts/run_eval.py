@@ -466,6 +466,7 @@ def run_eval(
     r2_only: bool = False,
     r2_sequences: int = r2_eval.R2_SEQUENCES,
     r2_batch: int = r2_eval.R2_BATCH,
+    r2_flow_draws: int = r2_eval.R2_FLOW_DRAWS,
 ) -> list[Path]:
     """Evaluate milestone checkpoints and write the eval JSON files.
 
@@ -550,7 +551,8 @@ def run_eval(
 
         if r2_only:
             written.append(_write_r2(model_cfg, tokenizer, backbone, head, state, checkpoint,
-                                     run_id, run_dir, r2_tokens, r2_batch, device_obj))
+                                     run_id, run_dir, r2_tokens, r2_batch, device_obj,
+                                     r2_flow_draws))
             continue
         seed_records, aggregate = evaluate_checkpoint(
             cfg=model_cfg,
@@ -593,7 +595,8 @@ def run_eval(
             print(line)
         if r2_here:
             written.append(_write_r2(model_cfg, tokenizer, backbone, head, state, checkpoint,
-                                     run_id, run_dir, r2_tokens, r2_batch, device_obj))
+                                     run_id, run_dir, r2_tokens, r2_batch, device_obj,
+                                     r2_flow_draws))
     return written
 
 
@@ -609,6 +612,7 @@ def _write_r2(
     tokens: torch.Tensor | None,
     batch: int,
     device: torch.device,
+    flow_draws: int,
 ) -> Path:
     """Compute and write one checkpoint's ``eval/r2/step_<n>.json`` (TASKS E7b)."""
     if tokens is None:
@@ -622,10 +626,12 @@ def _write_r2(
         cfg, tokenizer, backbone, head, tokens, joint=joint,
         target_tokenizer=target_tokenizer,
         generator=torch.Generator(device=device).manual_seed(seed), batch=batch,
+        flow_draws=flow_draws,
     )
     meta = _checkpoint_meta(cfg, state, Path(checkpoint), run_id)
     record = r2_eval.r2_record(meta, cfg, result, joint=joint,
-                               n_sequences=int(tokens.shape[0]), batch=batch, seed=seed)
+                               n_sequences=int(tokens.shape[0]), batch=batch, seed=seed,
+                               flow_draws=flow_draws)
     path = run_dir / "eval" / r2_eval.R2_DIR / f"step_{record['step']:06d}.json"
     _write_json(path, record)
     print(f"step {record['step']} R2 per level: "
@@ -712,6 +718,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--r2_sequences", type=int, default=r2_eval.R2_SEQUENCES,
                         help="held-out windows of val.bin for R2 (the first N)")
     parser.add_argument("--r2_batch", type=int, default=r2_eval.R2_BATCH)
+    parser.add_argument("--r2_flow_draws", type=int, default=r2_eval.R2_FLOW_DRAWS,
+                        help="flow heads: R2 scores the mean of this many draws (Q21)")
     args = parser.parse_args(argv)
     if args.r2_only and (args.no_r2 or args.merge or args.final):
         parser.error("--r2_only cannot be combined with --no_r2, --merge or --final")
@@ -730,7 +738,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.seeds:
         seeds = [int(part) for part in args.seeds.split(",") if part.strip()]
     r2_kwargs = {"r2": not args.no_r2, "r2_only": args.r2_only,
-                 "r2_sequences": args.r2_sequences, "r2_batch": args.r2_batch}
+                 "r2_sequences": args.r2_sequences, "r2_batch": args.r2_batch,
+                 "r2_flow_draws": args.r2_flow_draws}
     if args.r2_only:
         paths = run_eval(cfg, run_id=args.run_id, tokenizer_ckpt=args.tokenizer,
                          results_dir=args.results, data_dir=args.data_dir,

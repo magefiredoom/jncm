@@ -15,9 +15,9 @@ Right panel, ``r2``: ``R2_k = 1 - MSE_k / Var(target_k)`` (SPEC 8) at eval time
 c_k for the staged arms, t_k for JEPA). The training-batch R2 that ``train_jepa``
 logs in ``metrics.jsonl`` (moving targets, corrupted chain) is never drawn here:
 an arm that has only that one is listed as "training-batch R2 only, not drawn",
-and an arm with neither as "not logged" (review 2026-11-26 M3). A flow's R2 is
-one sampled draw against the target, a regression head's its point prediction;
-the two are not like-for-like (ASSUMPTION, docs/QUESTIONS.md Q21).
+and an arm with neither as "not logged" (review 2026-11-26 M3). A flow arm is
+scored by the mean of 16 draws, a regression head by its point prediction
+(docs/QUESTIONS.md Q21, researcher's choice of 2026-12-05).
 
 Placeholder rules: a run id starting ``pilot_``/``corr_`` or without ``DONE``
 is drawn dashed with a dagger, and the figure carries a PLACEHOLDER banner.

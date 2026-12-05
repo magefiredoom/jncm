@@ -174,7 +174,8 @@ def test_staged_r2_is_teacher_forced_on_the_uncorrupted_chain(head: str) -> None
     x = torch.randint(0, cfg.V, (N_SEQ, cfg.L))
     got = r2mod.per_level_r2(cfg, tok, backbone, head_module, x, joint=False,
                              target_tokenizer=None,
-                             generator=torch.Generator().manual_seed(7), batch=N_SEQ)
+                             generator=torch.Generator().manual_seed(7), batch=N_SEQ,
+                             flow_draws=1)
     g = torch.Generator().manual_seed(7)
     with torch.no_grad():
         enc = tok.encode(x, generator=g)
@@ -183,6 +184,49 @@ def test_staged_r2_is_teacher_forced_on_the_uncorrupted_chain(head: str) -> None
     want = [explained_variance(p, t) for p, t in zip(preds, enc.targets)]
     assert got["r2"] == pytest.approx(want, abs=1e-6)
     assert len(got["r2"]) == cfg.tokenizer.K
+
+
+def test_flow_r2_scores_the_mean_of_its_draws() -> None:
+    """Q21, the researcher's choice of 2026-12-05: a flow arm is scored by the mean of
+    n draws (an estimate of the conditional mean, like regress), drawn after encode."""
+    cfg = _cfg("flow")
+    tok, backbone, head = _modules(cfg)
+    x = torch.randint(0, cfg.V, (N_SEQ, cfg.L))
+    got = r2mod.per_level_r2(cfg, tok, backbone, head, x, joint=False, target_tokenizer=None,
+                             generator=torch.Generator().manual_seed(5), batch=N_SEQ,
+                             flow_draws=3)
+    g = torch.Generator().manual_seed(5)
+    with torch.no_grad():
+        enc = tok.encode(x, generator=g)
+        hidden = backbone.forward_codes(tok, enc.codes)
+        draws = [predicted_codes(head, hidden, generator=g) for _ in range(3)]
+    means = [torch.stack([d[k] for d in draws]).mean(0) for k in range(len(draws[0]))]
+    want = [explained_variance(m, t) for m, t in zip(means, enc.targets)]
+    assert got["r2"] == pytest.approx(want, abs=1e-6)
+
+
+def test_regress_r2_ignores_flow_draws_and_draws_must_be_positive() -> None:
+    cfg = _cfg("regress")
+    tok, backbone, head = _modules(cfg)
+    x = torch.randint(0, cfg.V, (N_SEQ, cfg.L))
+    runs = [r2mod.per_level_r2(cfg, tok, backbone, head, x, joint=False,
+                               target_tokenizer=None,
+                               generator=torch.Generator().manual_seed(5), batch=N_SEQ,
+                               flow_draws=n)["r2"] for n in (1, 4)]
+    assert runs[0] == runs[1]
+    with pytest.raises(ValueError, match="flow_draws"):
+        r2mod.per_level_r2(cfg, tok, backbone, head, x, joint=False, target_tokenizer=None,
+                           generator=torch.Generator().manual_seed(5), flow_draws=0)
+
+
+def test_run_eval_passes_the_number_of_flow_draws(tmp_path: Path) -> None:
+    cfg, tok_ckpt, ckpt, results = _staged(tmp_path, "flow")
+    data = _data(tmp_path / "data", cfg)
+    run_eval(cfg, run_id="run_a", tokenizer_ckpt=tok_ckpt, results_dir=results,
+             data_dir=data, ckpt_paths=[ckpt], device=torch.device("cpu"), r2_only=True,
+             r2_sequences=N_SEQ, r2_batch=4, r2_flow_draws=2)
+    assert _record(results / "run_a" / "eval" / "r2" / "step_000010.json")[
+        "r2_flow_draws"] == 2
 
 
 # --- JEPA targets: exactly joint_loss's t_k ------------------------------------------
@@ -257,7 +301,7 @@ def test_seed_zero_task_writes_one_r2_record_with_its_settings(tmp_path: Path) -
     assert record["r2_source"] == "eval"
     assert record["r2_n_sequences"] == N_SEQ and record["r2_batch"] == 4
     assert record["r2_corruption"] == "none" and record["r2_channel_noise"] is True
-    assert record["r2_flow_draws"] == 1
+    assert record["r2_flow_draws"] == r2mod.R2_FLOW_DRAWS == 16
     assert record["r2_targets"] == "frozen tokenizer c_k"
     assert record["total_positions"] == 1024 + 10 * 4 * cfg.L
 

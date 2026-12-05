@@ -4,8 +4,10 @@
 held-out batch: the first N windows of ``val.bin``. The generator is teacher-forced on
 the tokenizer chain with the channel noise on (``encode`` always transmits it, SPEC 4.3)
 and without the SPEC 5.4 corruption, the same for every arm. Predictions are
-``predicted_codes`` (SPEC 8, the JEPA diagnostic): the raw regression output, or one
-noiseless Euler draw of the flow from a random start.
+``predicted_codes`` (SPEC 8, the JEPA diagnostic): the raw regression output, or, for a
+flow head, the mean of ``R2_FLOW_DRAWS`` noiseless Euler draws from random starts (the
+researcher's choice of 2026-12-05, Q21: one draw scores the sampling spread, about
+twice the conditional variance, so its R2 sits near -1 even for a good sampler).
 
 Targets: a staged run uses the frozen tokenizer's clean codes c_k (``enc.targets``); a
 joint (JEPA) checkpoint uses its own t_k, built exactly as ``joint_loss`` step 2 builds
@@ -13,8 +15,8 @@ them (the EMA encoder from the checkpoint, or the online one when ``jepa.ema`` i
 This is not the training-batch R2 that ``train_jepa`` logs (moving targets, corrupted
 chain); Figure B keeps the two apart.
 
-ASSUMPTIONs (docs/QUESTIONS.md Q21): no corruption at eval; one flow draw, so a flow's
-R2 measures a sample, not a conditional mean, and is not like-for-like with regress.
+ASSUMPTIONs (docs/QUESTIONS.md Q21): no corruption at eval. With n draws a perfect
+flow sampler's MSE is about ``(1 + 1/n) Var(t|c)`` against regress's ``Var(t|c)``.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ R2_HEADS = ("regress", "flow")
 R2_DIR = "r2"  # results/<run_id>/eval/r2/step_<n>.json
 R2_SEQUENCES = 1024  # level 1 has l_1 = 1, so R2_1 rests on N vectors
 R2_BATCH = 64  # the dev micro-batch
+R2_FLOW_DRAWS = 16  # Q21: flow is scored by the mean of 16 draws
 
 
 def r2_applies(cfg: Config) -> bool:
@@ -177,15 +180,20 @@ def per_level_r2(
     target_tokenizer: MultiscaleTokenizer | None,
     generator: torch.Generator,
     batch: int = R2_BATCH,
+    flow_draws: int = R2_FLOW_DRAWS,
 ) -> dict[str, list[float]]:
     """Per-level R2 over ``tokens`` [N, L] in chunks of ``batch``; modules in eval mode.
 
-    The RNG order per chunk is encode (channel noise), then ``predicted_codes`` (flow
-    start), so a seed and a batch size reproduce the result. The tokenizer runs in fp32
-    with autocast off (T5.5b F17).
+    The RNG order per chunk is encode (channel noise), then ``predicted_codes`` once per
+    flow draw (``flow_draws`` of them, averaged; a regress head is deterministic and
+    predicts once), so a seed, a batch size and a draw count reproduce the result. The
+    tokenizer runs in fp32 with autocast off (T5.5b F17).
     """
     if batch < 1:
         raise ValueError(f"batch must be >= 1, got {batch}")
+    if flow_draws < 1:
+        raise ValueError(f"flow_draws must be >= 1, got {flow_draws}")
+    draws = flow_draws if cfg.generator.head == "flow" else 1
     device = next(backbone.parameters()).device
     accumulator = LevelR2(tokenizer.K)
     for chunk in tokens.split(batch):
@@ -196,6 +204,10 @@ def per_level_r2(
                                    target_tokenizer=target_tokenizer)
         hidden = backbone.forward_codes(tokenizer, enc.codes)
         predictions = predicted_codes(head, hidden, generator=generator)
+        for _ in range(draws - 1):
+            more = predicted_codes(head, hidden, generator=generator)
+            predictions = [p + m for p, m in zip(predictions, more)]
+        predictions = [p / draws for p in predictions]
         accumulator.add(predictions, targets)
     return accumulator.result()
 
@@ -209,6 +221,7 @@ def r2_record(
     n_sequences: int,
     batch: int,
     seed: int,
+    flow_draws: int = R2_FLOW_DRAWS,
 ) -> dict[str, Any]:
     """The JSON record of one checkpoint's eval-time R2, settings included."""
     record = {key: value for key, value in meta.items()
@@ -229,5 +242,8 @@ def r2_record(
         "r2_targets": target_label(cfg, joint),
     })
     if cfg.generator.head == "flow":
-        record["r2_flow_draws"] = 1
+        record["r2_flow_draws"] = int(flow_draws)
+        record["r2_prediction"] = f"mean of {int(flow_draws)} flow draws"
+    else:
+        record["r2_prediction"] = "regression output"
     return record

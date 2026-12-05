@@ -548,8 +548,8 @@ python scripts/plot_curves.py
 **Per-level R2 (TASKS E7b, Figure B).** For a regress or flow head (and a joint JEPA
 checkpoint) the array task with seed 0 also writes `results/<run>/eval/r2/step_<n>.json`
 for the final milestone: `R2_k` of the predictor on the first 1024 windows of
-`data/tinystories/val.bin`, teacher-forced on the uncorrupted chain (settings in each
-record; ASSUMPTIONs in QUESTIONS Q21). No merge is needed, `FINAL=1` writes none, and a
+`data/tinystories/val.bin`, teacher-forced on the uncorrupted chain, a flow head scored by the mean of 16 draws
+(settings in each record; QUESTIONS Q21). No merge is needed, `FINAL=1` writes none, and a
 missing `val.bin` fails the task. That task's wall must cover the extra pass (cost on a
 GPU UNVERIFIED; the first flow eval with this code measures it). A run evaluated before
 this code (the E4/E5 chains on FIR), or a curve over all milestones, comes from
