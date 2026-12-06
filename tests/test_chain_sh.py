@@ -40,7 +40,7 @@ def _clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"SBATCH_ACCOUNT", "SETS"}
+        if key not in {"SBATCH_ACCOUNT", "SETS", "JNCM_SITE"}
     }
     env["SBATCH_ACCOUNT"] = "def-test"
     # T4.10: keep the storage guard hermetic (a host temp dir may sit under /home);

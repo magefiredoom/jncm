@@ -36,6 +36,14 @@
 # warns. On Git Bash both paths are normalised with cygpath -m (absent on Linux).
 #
 # SBATCH_ACCOUNT must be set; the account is never guessed (SPEC 7).
+#
+# Trillium (JNCM_SITE=trillium, set in that cluster's site.env): its sbatch is a
+# wrapper that knows no --gres, refuses any --mem request and refuses CPU-only
+# jobs on the GPU scheduler (probed with --test-only, 2026-12-06). There every
+# job, the merge included, asks for --gpus-per-node=1, an explicit --gres is
+# refused, and each template goes to sbatch on stdin without its #SBATCH --gres
+# and --mem lines (the rest of the script is unchanged). JNCM_SITE unset or
+# empty (FIR, Nibi) keeps the behaviour above; any other value is refused.
 
 set -euo pipefail
 
@@ -65,11 +73,17 @@ die() {
   exit 2
 }
 
+site_template() {
+  # The job script as Trillium's sbatch accepts it: without #SBATCH --gres/--mem lines.
+  grep -Ev '^#SBATCH[[:space:]]+--(gres|mem)' "$1"
+}
+
 script=""
 chunks=""
 export_spec=""
 wall="03:00:00"
 gres="gpu:h100:1"
+gres_given=0
 array=""
 dependency=""
 merge_after=0
@@ -81,7 +95,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --export=*) export_spec="${1#--export=}" ;;
     --wall=*) wall="${1#--wall=}" ;;
-    --gres=*) gres="${1#--gres=}" ;;
+    --gres=*)
+      gres="${1#--gres=}"
+      gres_given=1
+      ;;
     --array=*) array="${1#--array=}" ;;
     --dependency=*) dependency="${1#--dependency=}" ;;
     --merge-after) merge_after=1 ;;
@@ -118,6 +135,14 @@ fi
 if [[ -z "${SBATCH_ACCOUNT:-}" ]]; then
   die "SBATCH_ACCOUNT is unset; run 'source site.env' first (copy site.env.example; never guessed, SPEC 7)"
 fi
+site="${JNCM_SITE:-}"
+case "$site" in
+  "" | trillium) ;;
+  *) die "JNCM_SITE must be empty (FIR, Nibi) or 'trillium', got '$site'" ;;
+esac
+if [[ "$site" == trillium ]] && ((gres_given)); then
+  die "--gres is not accepted on Trillium (JNCM_SITE=trillium): its sbatch knows only --gpus-per-node, which chain.sh sets; drop --gres"
+fi
 if ((merge_after)); then
   if [[ ! ",${export_spec}," =~ ,RUN_ID=[^,]+, ]]; then
     die "--merge-after needs RUN_ID in --export (the merge job merges results/<RUN_ID>/eval)"
@@ -138,7 +163,22 @@ if results_root_forbidden "$results_root" "$forbid_root"; then
   echo "WARNING: results resolves to ${results_root}, under ${forbid_raw} (JNCM_FORBID_RESULTS_UNDER); --submit would be refused (SPEC 7)" >&2
 fi
 
-base_args=(sbatch "--account=${SBATCH_ACCOUNT}" "--gres=${gres}" "--time=${wall}")
+job_text=""
+merge_text=""
+stdin_note="(without its #SBATCH --gres/--mem lines)"
+if [[ "$site" == trillium ]]; then
+  gpu_arg="--gpus-per-node=1"
+  job_text="$(site_template "$script")"
+  [[ -n "$job_text" ]] || die "empty job script after the Trillium filter: $script"
+  if ((merge_after)); then
+    merge_text="$(site_template "$merge_script")"
+    [[ -n "$merge_text" ]] || die "empty job script after the Trillium filter: $merge_script"
+  fi
+else
+  gpu_arg="--gres=${gres}"
+fi
+
+base_args=(sbatch "--account=${SBATCH_ACCOUNT}" "$gpu_arg" "--time=${wall}")
 if [[ -n "$array" ]]; then
   base_args+=("--array=${array}")
 fi
@@ -175,10 +215,16 @@ for ((i = 1; i <= chunks; i++)); do
   if [[ -n "$deps" ]]; then
     cmd+=("--dependency=${deps}")
   fi
-  cmd+=("$script")
+  if [[ -z "$site" ]]; then
+    cmd+=("$script")
+  fi
 
   if ((submit)); then
-    out=$("${cmd[@]}")
+    if [[ -n "$site" ]]; then
+      out=$("${cmd[@]}" <<<"$job_text")
+    else
+      out=$("${cmd[@]}")
+    fi
     job_id="${out##* }"
     if [[ ! "$job_id" =~ ^[0-9]+$ ]]; then
       die "could not read a job id from sbatch output: $out"
@@ -186,6 +232,8 @@ for ((i = 1; i <= chunks; i++)); do
     job_ids+=("$job_id")
     prev="$job_id"
     echo "Submitted batch job ${job_id} (chunk ${i}/${chunks} of ${script})"
+  elif [[ -n "$site" ]]; then
+    printf '%s\n' "${cmd[*]} < ${script} ${stdin_note}"
   else
     printf '%s\n' "${cmd[*]}"
   fi
@@ -194,6 +242,10 @@ done
 if ((merge_after)); then
   # T4.9: the CPU merge waits for the whole last chunk (all array tasks) to succeed.
   merge_cmd=(sbatch "--account=${SBATCH_ACCOUNT}")
+  if [[ -n "$site" ]]; then
+    # Trillium runs no CPU-only job on its GPU scheduler: the merge takes one GPU.
+    merge_cmd+=("--gpus-per-node=1")
+  fi
   if ((submit)); then
     merge_cmd+=("--dependency=afterok:${prev}")
   else
@@ -202,14 +254,22 @@ if ((merge_after)); then
   if [[ -n "$export_spec" ]]; then
     merge_cmd+=("--export=${export_spec}")
   fi
-  merge_cmd+=("$merge_script")
+  if [[ -z "$site" ]]; then
+    merge_cmd+=("$merge_script")
+  fi
   if ((submit)); then
-    out=$("${merge_cmd[@]}")
+    if [[ -n "$site" ]]; then
+      out=$("${merge_cmd[@]}" <<<"$merge_text")
+    else
+      out=$("${merge_cmd[@]}")
+    fi
     merge_id="${out##* }"
     if [[ ! "$merge_id" =~ ^[0-9]+$ ]]; then
       die "could not read a job id from sbatch output: $out"
     fi
     echo "Submitted batch job ${merge_id} (merge after ${prev})"
+  elif [[ -n "$site" ]]; then
+    printf '%s\n' "${merge_cmd[*]} < ${merge_script} ${stdin_note}"
   else
     printf '%s\n' "${merge_cmd[*]}"
   fi

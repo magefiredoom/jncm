@@ -491,7 +491,10 @@ print_plan() {
   done
   hours=$(awk -v j="$jobs" -v w="$WALL_SECONDS" 'BEGIN { printf "%.2f", j * w / 3600 }')
   echo "== plan: ${jobs} job(s), ${hours} requested GPU-hour(s) (1 GPU x ${WALL} each)"
-  if ((MERGE_COUNT > 0)); then
+  if ((MERGE_COUNT > 0)) && [[ "${JNCM_SITE:-}" == trillium ]]; then
+    # chain.sh: Trillium runs no CPU-only job on its GPU scheduler.
+    echo "   + ${MERGE_COUNT} merge job(s) (scripts/slurm/merge.sbatch, 1 GPU x 00:15:00 on Trillium, which runs no CPU-only jobs; afterok on each eval; not in the GPU-hours)"
+  elif ((MERGE_COUNT > 0)); then
     echo "   + ${MERGE_COUNT} CPU merge job(s) (scripts/slurm/merge.sbatch, 1 CPU x 00:15:00, afterok on each eval; not in the GPU-hours)"
   fi
   echo "   $(micro_batch_line "$PLAN_CONFIG")"

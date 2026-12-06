@@ -81,7 +81,7 @@ def _clean_env() -> dict[str, str]:
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"SBATCH_ACCOUNT", *LEAKED_VARS}
+        if key not in {"SBATCH_ACCOUNT", "JNCM_SITE", *LEAKED_VARS}
     }
     env["SBATCH_ACCOUNT"] = "def-test"
     # T4.10: keep the storage guard hermetic (a host temp dir may sit under /home);
@@ -918,6 +918,32 @@ def test_plan_counts_merge_jobs_apart_from_gpu_hours(tmp_path: Path) -> None:
     assert "== plan: 5 job(s), 1.67 requested GPU-hour(s)" in out
     assert "+ 2 CPU merge job(s) (scripts/slurm/merge.sbatch" in out
     assert "python scripts/run_eval.py --run_id <run> --merge" not in out
+
+
+def test_on_trillium_every_job_asks_for_one_gpu_and_the_plan_says_so(
+    tmp_path: Path,
+) -> None:
+    """JNCM_SITE=trillium: chain.sh's Trillium form for every job, merges included."""
+    root = _fixture_repo(tmp_path)
+    env = _clean_env()
+    env["JNCM_SITE"] = "trillium"
+
+    result = _run(root, ["g1", "pilot"], env)
+
+    assert result.returncode == 0, result.stderr
+    lines = _sbatch_lines(result.stdout)
+    assert len(lines) == 7  # tokenizer, 2 generators, 2 evals, 2 merges
+    for line in lines:
+        command, _, stdin = line.partition(" < ")
+        assert "--gpus-per-node=1" in command
+        assert "--gres" not in command
+        assert stdin.endswith("(without its #SBATCH --gres/--mem lines)")
+    assert "== plan: 5 job(s), 1.67 requested GPU-hour(s)" in result.stdout
+    assert (
+        "+ 2 merge job(s) (scripts/slurm/merge.sbatch, 1 GPU x 00:15:00 on Trillium"
+        in result.stdout
+    )
+    assert "CPU merge job" not in result.stdout
 
 
 # E9 (SPEC 10.7 v1.8): a second training seed for G0 and G1 flow. --seed=N gives

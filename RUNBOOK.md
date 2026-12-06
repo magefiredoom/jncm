@@ -381,6 +381,30 @@ alone, so running it twice changes nothing. If any local file differs, it lists 
 writes nothing (exit 2). A pack made while a run was still training differs in
 `metrics.jsonl` from a later one: move the local copy aside and unpack again.
 
+### 1.4 Trillium (third cluster; GPU login `trillium-gpu.scinet.utoronto.ca`, `trig-login01`)
+
+Trillium's GPU subcluster has its own scheduler (`ClusterName grillium`) and rules that differ
+from FIR and Nibi:
+
+- Home and project are read-only on compute nodes, and Slurm writes its logs to the submit
+  directory. So the checkout lives at `$SCRATCH/jncm`, with `data/`, `models/` and `results/`
+  inside it (no symlink), and every submission starts there.
+- Its `sbatch` is a wrapper. It knows no `--gres` (not even in an `#SBATCH` line), refuses any
+  `--mem` request, and refuses jobs without `--gpus-per-node=1` (or 4). Do not name a partition;
+  the scheduler picks it.
+- Put `export JNCM_SITE=trillium` in that checkout's `site.env`. `chain.sh` (and so
+  `launch_phase.sh`) then asks for `--gpus-per-node=1` on every job and sends each template on
+  stdin without its `#SBATCH --gres` and `--mem` lines. Merges become 1-GPU jobs of 00:15:00.
+- A hand-written job uses the same form:
+  `grep -Ev '^#SBATCH[[:space:]]+--(gres|mem)' scripts/slurm/gen.sbatch | sbatch --account="$SBATCH_ACCOUNT" --gpus-per-node=1 --time=<WALL> --export=ALL,...`
+- The `debug` partition (`-p debug`, one job at a time, 1 GPU up to 1 h) starts within hours and
+  suits a canary before anything waits in `compute`.
+- Typed one-liners avoid `!`: interactive bash there expands it.
+
+Copy the data, GPT-2 and tokenizer checkpoints with `scp -r` from this PC (three commands, MFA
+each). The folders arrive owner read-only; `chmod -R u+w` them, then compare the md5 of the 11 files
+with the local ones before the first job.
+
 ## 2. Phase 0 — tokenizers (G0a), then vq + ce (G0)
 
 ### 2.1 G0a recap: the two 10,000-step tokenizer runs
