@@ -239,7 +239,13 @@ Setup on Trillium (all under `$SCRATCH/jncm`, since home is read-only on compute
 - Data, GPT-2 and the two tokenizer runs: the researcher's three `scp` (RUNBOOK 1.4) finished by 14:36 MST. File count and bytes match local for all four folders (23 files, 4,734,278,464 B), and the md5 of the 11 files that matter (4 data, 5 GPT-2-large, 2 tokenizer `latest.pt`) match local, so FIR and Nibi: **11 of 11**. The folders arrived `dr-x------` and are left so (jobs only read them).
 - Canary, `--test-only` only: the gen line above plus `-p debug`, sent through the filter on stdin -> "to start at 2026-12-06T16:43:15 ... in partition debug" (now). No jncm job exists on Trillium; `results/` holds only the two tokenizer runs.
 
-Next: submit that canary after the researcher's yes. Its log shows CUDA on Trillium, the module and venv inside a job, and whether our `--export=ALL,...` wins over the login function's `--export=NONE` (`RUN_ID` and `GEN_PPL` reach the job). Then the eval (`--array=0-0`) in `debug` the same way, one job at a time (debug allows one).
+**Canary submitted 2026-12-06 17:03 EST at `5f304e7` (agent; researcher's "Submit it"), the first jncm job on Trillium:**
+
+| Job ID | Run ID | STEPS | Time limit | Notes | State (17:04 EST) |
+| --- | --- | --- | --- | --- | --- |
+| 1500317 | `pilot_gen_vq_ce` (Trillium) | 300 | 00:30:00 | gen, `-p debug`, `--gpus-per-node=1`, `GEN_PPL=1`, `TOKENIZER=results/tok_vq_10k/ckpt/latest.pt`, template on stdin without `--gres`/`--mem` | PENDING (`Priority`) |
+
+Its log shows CUDA on Trillium, the module and venv inside a job, and whether our `--export=ALL,...` wins over the login function's `--export=NONE` (`RUN_ID` and `GEN_PPL` reach the job). Then the eval (`--array=0-0`) in `debug` the same way, one job at a time (debug allows one).
 
 ## VERIFIED (command + last lines of output)
 
