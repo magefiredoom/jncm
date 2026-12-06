@@ -65,6 +65,8 @@ Our contributions are:
 
 ## Draft notes (delete before submission)
 
+- This file is the canonical draft (the researcher's decision of 2026-12-05). The Claude Doc it began in is an old copy; never export it over this file.
+
 - Fill every \[TBD\] from the gate report output (Gen PPL ratio to 10.80, entropy against 4.03, diversity, both position accountings).
 - References were checked on 2026-11-20 against the arXiv pages and the NCM and LCM full texts; see `paper/references_verified.md`. Still open there: the bibliography keys, the exact venue entries, and the novelty search.
 - Re-run the novelty search shortly before submission and add anything new from the NCM group.
