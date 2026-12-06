@@ -16,6 +16,24 @@ Source of each row: the arXiv abstract page (all) and, for NCM and LCM, the full
 | VAR | 2404.02905 | Visual Autoregressive Modeling: Scalable Image Generation via Next-Scale Prediction (Tian, Jiang, Yuan, Peng, Wang; NeurIPS 2024 oral) | next-scale prediction with a multi-scale VQ-VAE | matches |
 | AURORA-LM | 2608.02602 | AURORA-LM: Autoencoding Unified Representation for Continuous-Latent Diffusion Language Modeling (Aug 2026) | continuous latent sequence, block-causal diffusion transformer, flow matching | matches; note it uses flow matching on continuous latents, relevant to the novelty claim |
 
+### Added 2026-12-05 (arXiv abstract pages only, read by a page-reading helper; claims in the draft are limited to what the abstract states)
+
+| Key in draft | arXiv | Title (first author, v1 date; venue if the page states one) | What the draft says | Result |
+| --- | --- | --- | --- | --- |
+| GIVT | 2312.02116 | GIVT: Generative Infinite-Vocabulary Transformers (Tschannen, 4 Dec 2023; ECCV 2024) | continuous vector sequences, Gaussian-mixture output head | matches |
+| MAR | 2406.11838 | Autoregressive Image Generation without Vector Quantization (Li, 17 Jun 2024; NeurIPS 2024 spotlight) | per-token diffusion loss replaces categorical cross-entropy | matches; the abstract does not describe the denoiser, so the draft says only "a per-token diffusion loss" |
+| CALM | 2510.27688 | Continuous Autoregressive Language Models (Shao, 31 Oct 2025) | an autoencoder compresses K tokens into one vector; likelihood-free framework | matches; the abstract does NOT name an energy head, BrierLM, or a comparison with diffusion or flow heads, so the draft says none of that |
+| LangFlow | 2604.11748 | LangFlow: Continuous Diffusion Rivals Discrete in Language Modeling (Chen, 13 Apr 2026; NeurIPS 2026) | connects embedding-space diffusion LMs to flow matching; competitive with discrete diffusion | matches; its LM1B and OpenWebText numbers are generative perplexity (92.3, 36.5), not perplexity |
+| TextLDM | 2605.07748 | TextLDM: Language Modeling with Continuous Latent Diffusion (Jiang, 8 May 2026) | Transformer VAE latents, DiT with flow matching | matches |
+| Cola DLM | 2605.06548 | Continuous Latent Diffusion Language Model (Guo, 7 May 2026) | text VAE plus a block-causal diffusion prior in latent space | matches; it calls itself hierarchical (a global latent prior, then decoding), not a multiscale residual hierarchy |
+| LeJEPA | 2511.08544 | LeJEPA: Provable and Scalable Self-Supervised Learning Without the Heuristics (Balestriero, 11 Nov 2025) | SIGReg toward an isotropic Gaussian; no stop-gradient, no teacher-student | matches; EMA is not named, so the draft says "teacher-student targets" |
+| JEPA-Reasoner | 2512.19171 | JEPA-Reasoner: Decoupling Latent Reasoning from Token Generation (Liu, 22 Dec 2025) | JEPA reasoning in latent space, a separate Talker produces text | matches |
+| Franca and Tong | 2606.08417 | Hacking Generative Perplexity: Why Unconditional Text Evaluation Needs New Metrics (Franca, 7 Jun 2026; ICML 2026 SPIGM workshop) | Gen PPL can be gamed by training-free samplers with incoherent text | matches |
+| Pynadath et al. | 2604.02718 | Generative Frontiers: Why Evaluation Matters for Diffusion Language Models (Pynadath, 3 Apr 2026; technical note) | Gen PPL and entropy are two components of a KL divergence to a reference distribution | matches |
+| (not cited yet) | 2610.28559 | Large Flow Language Models (Chavan, 20 Oct 2026) | - | a blockwise flow LM up to 8B, adapted from pretrained AR models; the abstract does not name flow matching. Candidate for the novelty search |
+
+Not in the draft: the critique "LeJEPA Features Are Not Isotropic, and Should Not Be" (arXiv 2611.31216) and NVIDIA's RePlaid page were seen only in search summaries and stay unread.
+
 ## NCM details used by the draft and SPEC (full text, HTML v1)
 - Training tokens: "approximately 4-5x fewer training tokens than strong diffusion baselines on LM1B and OpenWebText" (Sec. 1, contribution iii; Sec. 4.6 gives about 4.9x against 66B on LM1B). Their totals include tokenizer training (LM1B: 13.36B) and repeated passes; they measure token exposure, not FLOPs (App. C.2). Our own accounting must say the same (SPEC 6.2, Q14).
 - One decode: Sec. 3.2 and Algorithm 2 decode the final cumulative reconstruction once.
@@ -25,7 +43,9 @@ Source of each row: the arXiv abstract page (all) and, for NCM and LCM, the full
 - Corruption: Sec. 3.4 and F.3 replace some input codes with entries sampled uniformly from the same level's codebook at a rate that decreases linearly across levels; targets stay clean; the selected recipe has mean rate 0.50 (App. F.2.1); Figure 13 plots perplexity against the mean rate, and the text does not give the swept values. SPEC 5.4 says NCM found moderate mean rates best; the text only supports "selected 0.50".
 - Difference to note in our setup (from the helper's quote of the NCM sentence above, re-read App. F.3 before relying on it): NCM replaces codes with entries sampled uniformly from the level's codebook, while our `swap` mode takes the code of another position in the batch at the same level (SPEC 5.4), which is a draw from the data distribution, not uniform over the codebook. SPEC marks the corruption as a [DECISION]; recorded as QUESTIONS Q15 for the researcher.
 
+- NCM's released code (`github.com/HazyResearch/ncm`, MIT; read 2026-12-05) holds generation and evaluation only, no generator training code, so the corruption difference above rests on the paper text (QUESTIONS Q15).
+
 ## Still open
-- Bibliography keys and venue entries (`.bib` is not written yet).
-- Novelty search shortly before submission. Seen while checking, to read then: "Continuous Latent Diffusion Language Model" (arXiv 2605.06548), "Designing Transformers for Continuous Diffusion Language Models" (arXiv 2610.22330), "Learning Hierarchical Forward Processes For Discrete Diffusion Language Models" (NeurIPS 2026 poster), and follow-ups from the NCM authors.
-- Choose the workshop after the Nov 29 decisions.
+- `paper/references.bib` holds all 22 entries (2026-12-05; author lists and v1 dates from the arXiv abstract pages). Venue fields follow the page's comments field only; check each venue against the proceedings before submission, and switch to the workshop template's citation style.
+- Novelty search shortly before submission. To read then: "Designing Transformers for Continuous Diffusion Language Models" (arXiv 2610.22330), "Learning Hierarchical Forward Processes For Discrete Diffusion Language Models" (NeurIPS 2026 poster), Large Flow Language Models (2610.28559), and follow-ups from the NCM authors (none found on 2026-12-01).
+- Choose the workshop after the Dec 7 acceptances.

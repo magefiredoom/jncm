@@ -9,7 +9,7 @@ A solo research project (undergraduate, one cluster allocation) building and com
 - Question: does replacing NCM's discrete codes with continuous representations, optionally trained JEPA-style, change generation sample efficiency at a matched information budget?
 - Claims for paper 1 (4-page ICLR 2027 workshop paper): C1 controlled discrete-vs-continuous comparison at nominally matched bits per level; C2 a capacity-bounded continuous hierarchy; C3 stochastic versus deterministic per-level heads, with diversity metrics that expose the deterministic head's collapse at the coarsest level; C4 JEPA-style joint training with teacher-forced EMA targets plus a fair accounting rule. A negative JEPA result is acceptable and is planned for ("honest ablations including at least one informative failure").
 - Paper 2 (later): adaptive verifier re-looping on top of this system.
-- Venue: ICLR 2027 workshops. ICLR lists Feb 1, 2027 as the suggested workshop-contribution deadline; each workshop sets its own; workshop acceptances are announced Nov 29, 2026, so pick the workshop after that [verify dates on iclr.cc].
+- Venue: ICLR 2027 workshops. ICLR lists Feb 1, 2027 as the suggested workshop-contribution deadline; each workshop sets its own; workshop acceptances are announced Dec 7, 2026 (official call page, read 2026-12-01; an earlier ICLR post said Nov 29), so pick the workshop after that.
 - Fallback: if the JEPA variant does not match the best staged variant (gate G2), the paper becomes a discrete-vs-continuous study with JEPA as a reported negative result. The original "pivot to a hybrid" kill criterion is superseded by the gates.
 
 ## 3. Design decisions and why (docs/SPEC.md is authoritative; it was v1.5 at handoff)
