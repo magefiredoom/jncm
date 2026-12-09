@@ -272,11 +272,11 @@ Before submitting: `sbatch --test-only` (1 GPU) gave `to start at 2026-12-09T00:
 
 | Job ID | Run ID | STEPS | Time limit | Notes | State |
 | --- | --- | --- | --- | --- | --- |
-| 1518195 | `gen_vq_ce_dev` | 10000 | 04:00:00 | training; log `Resumed from step 6000` | RUNNING (started at once) |
-| 1518196, 1518197 | `gen_vq_ce_dev` | eval 5 tasks; merge | 03:00:00; 00:15:00 | `afterany:1518195`; `afterok:1518196_*` | PENDING (Dependency) |
+| 1518195 | `gen_vq_ce_dev` | 10000 | 04:00:00 | training; log `Resumed from step 6000` | COMPLETED `03:01:09` exit `0:0` (trig0039) |
+| 1518196, 1518197 | `gen_vq_ce_dev` | eval 5 tasks; merge | 03:00:00; 00:15:00 | `afterany:1518195`; `afterok:1518196_*` | COMPLETED: 5 eval tasks `00:00:45` to `00:00:59`, merge `00:00:11`, all exit `0:0` |
 | 1518198 | `gen_noisy_flow_dev` | 10000 | 07:00:00 | training; `Resumed from step 3000` | RUNNING (started at once) |
 | 1518199, 1518200 | `gen_noisy_flow_dev` | eval 5 tasks; merge | 04:00:00; 00:15:00 | `afterany:1518198`; `afterok:1518199_*` | PENDING (Dependency) |
-| 1518201 | `gen_noisy_regress_dev` | 10000 | 07:00:00 | training; `Resumed from step 3000` | RUNNING (started at once) |
+| 1518201 | `gen_noisy_regress_dev` | 10000 | 07:00:00 | training; `Resumed from step 3000` | COMPLETED `05:05:05` exit `0:0` (trig0031) |
 | 1518202, 1518203 | `gen_noisy_regress_dev` | eval 5 tasks; merge | 03:00:00; 00:15:00 | `afterany:1518201`; `afterok:1518202_*` | PENDING (Dependency) |
 | 1518204 | `jepa_base_dev` | 10000 | 14:00:00 | training (`train_jepa --resume`); `Resumed from step 3000` | RUNNING (started about 21:06 MST, after `Priority`) |
 | 1518205, 1518206 | `jepa_base_dev` | eval 5 tasks; merge | 06:00:00; 00:15:00 | `afterany:1518204`; `afterok:1518205_*` | PENDING (Dependency) |
@@ -285,6 +285,8 @@ Before submitting: `sbatch --test-only` (1 GPU) gave `to start at 2026-12-09T00:
 - Race outcome: the G0, flow and regress training jobs were `RUNNING` at the first `squeue`, with all four FIR heads still `PENDING`; so on FIR (standing yes) `scancel 6262175 5086497 5086496 5086495`, `scancel 6262176 5088624 5994036 5994035 5088619`, `scancel 6262192 5088625 5994037 5088623 5088622`. `tripoll.sh` (`RACE_IDS=1518204`) woke at 21:08:59: `1518204 STARTED RUNNING 00:02:37 on trig0003 (race)`; FIR's 5088657 was `PENDING`, so `scancel 6262193 5088659 5994038 5088658 5088657`. Read back with `sacct -X`: all 19 FIR jobs `CANCELLED`. No FIR job ever started, so no GPU time was lost on either side.
 - Each moved run's FIR folder stays as it was at the copy (unused). From here the four runs' `git_sha.txt` is `5f304e7...`; their records (metrics, evals, merges) come from Trillium. This PC is kept awake (app keep-awake) while the session has a background task; `tripoll.sh` polls the 12 jobs every 1200 s and wakes on a training job ending, an eval or merge finishing, a failure, or a dropped pane.
 - 2026-12-08 21:31 to 21:42 MST: three `tripoll.sh` polls failed, because `squeue -h -u $USER` on `trig-login01` printed `squeue: error: Invalid user: <user>` and ran past the poll's wait (`sacct` still answered: all four training jobs `RUNNING` at about 00:45). `squeue -h --me` answered in `real 0m0.020s`, so the poller now uses `--me` and waits up to 110 s; restarted at 22:18 (first poll ok, 12 rows). On Trillium, prefer `squeue --me` to `-u $USER`.
+- G0 done (`tripoll.sh` woke 2026-12-09 00:18 MST; read-only reads on Trillium): `DONE` `{"step": 10000, "sec_per_step": 2.7110..., "finished_at": "2026-12-09T02:06:57"}` (Trillium time). Each eval task logged `Gen PPL` for all ten milestones (seed 2: step 1000 150.77, 4000 51.34), so under a minute per task is real sampling, not a skip; the merge log wrote `eval/step_001000.json` onward, and `eval/` holds `step_010000.json` plus its five seed files. Merged `eval/step_010000.json` (milestone_100, 256 samples x 5 seeds): `ppl_mean` 41.8286 `ppl_std` 0.7239, `h_gpt2_mean` 4.0397, `h_dataset_mean` 4.0272, `unique_frac_mean` 1.0, `pairwise_agree_mean` 0.015125, `total_positions` 1,966,080,000, `n_params_total` 135,189,632. Seed 4's log is 189 lines against 53 because Trillium appends its job summary (`WorkDir`, `TresPerNode` and so on), not errors.
+- Regress training done: `DONE` `{"step": 10000, "sec_per_step": 2.6117..., "finished_at": "2026-12-09T04:10:53"}`, last metrics `train_loss` 0.53517, 0 lines matching traceback or error in `slurm-1518201.out`. At 02:20 MST its eval `1518202_[0-4]` was `PENDING (Priority)`; flow `1518198` and JEPA `1518204` `RUNNING` at about 5:14. `tripoll.sh` now watches the nine jobs left.
 
 ## VERIFIED (command + last lines of output)
 
