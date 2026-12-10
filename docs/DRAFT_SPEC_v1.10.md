@@ -1,6 +1,6 @@
 # Draft SPEC v1.10: eval-side G0 diagnosis (TASKS E11 B5, QUESTIONS Q22 item 11)
 
-Drafted 2026-12-09 by the planning session after E11 B1 found that NCM and we score different text (Q22 item 11). **Not applied.** `docs/SPEC.md` is the researcher's; nothing below takes effect until the researcher applies it or asks the agent to apply it as drafted.
+Drafted 2026-12-09 by the planning session after E11 B1 found that NCM and we score different text (Q22 item 11). **APPLIED to `docs/SPEC.md` as drafted on 2026-12-10 at the researcher's "Apply as drafted"** (version note dated 2026-12-10). SPEC.md is now the text to follow; this file is the record of the draft.
 
 Why: NCM starts every sample after an EOS prefix and cuts it at its first EOS, so it scores story openings. We score whole 128-token windows cut from the packed stream, and the dataset tokenizer's decode drops `<eos>` and joins the two stories with no space (`'The cat sat.Once upon a time'`). In our validation set 59.5% of windows contain a story boundary (0.600 EOS per window on average, `val.bin`, 36,658 windows). The "about 21 on our scale" anchor of Q22 assumes NCM's model-to-data ratio carries over to our scoring; this probe tests that cheaply, without training.
 
