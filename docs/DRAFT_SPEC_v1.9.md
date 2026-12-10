@@ -1,6 +1,6 @@
 # Draft SPEC v1.9: G0 diagnosis probes (TASKS E11, QUESTIONS Q22 option B)
 
-Drafted 2026-12-09 by the planning session after the researcher chose option B ("B: diagnose first"). **Not applied.** `docs/SPEC.md` is the researcher's; nothing below takes effect until the researcher applies it or asks the agent to apply it as drafted. This draft covers the first wave only. Probes for the tied head, RoPE with QK norm and NCM's level-input blend (Q22 items 3 to 9) get their own SPEC text after E11 B1 has checked those items in NCM's code.
+Drafted 2026-12-09 by the planning session after the researcher chose option B ("B: diagnose first"). **APPLIED to `docs/SPEC.md` as drafted on 2026-12-09 at the researcher's "Apply as drafted"** (version note dated 2026-12-09). SPEC.md is now the text to follow; this file is the record of the draft. This draft covers the first wave only. Probes for the tied head, RoPE with QK norm and NCM's level-input blend (Q22 items 3 to 9) get their own SPEC text after E11 B1 has checked those items in NCM's code.
 
 ## 1. Version note (top of SPEC, after v1.8)
 

@@ -1,4 +1,4 @@
-# SPEC — jncm (v1.8, 2026-11-26)
+# SPEC — jncm (v1.9, 2026-12-09)
 
 Source of truth for all implementation work. Items tagged **[DECISION]** are design choices that are NOT taken from the NCM paper. They belong to the researcher; do not change them, and record any problem you find in docs/QUESTIONS.md.
 
@@ -17,6 +17,8 @@ Source of truth for all implementation work. Items tagged **[DECISION]** are des
 **v1.7 changes** (2026-11-25; drafted by the agent on 2026-11-21 in docs/PLAN_DIRECTION_2026-11-20.md section 8 and applied at the researcher's request): run outputs live on scratch, small records are copied to the local repository, and the staged tokenizers keep a second copy (7); per-seed eval shards are merged by a CPU job (6.1); when a run counts as trained (10.2, 10.3); a lost eval task is rerun alone (10.3); submission order and queue priority of the full runs (10.4).
 
 **v1.8 changes** (2026-11-26; drafted by the agent at the researcher's request and applied as drafted, with the researcher's choice of the 10.5 trigger): a second training seed for G0 and G1 flow, run before the ablations (10.6, 10.7); the flow head's width becomes a config key, and a size-matched flow control runs if G1 flow has a higher final Gen PPL than G0 (5.3, 10.5).
+
+**v1.9 changes** (2026-12-09; drafted by the agent at the researcher's request, QUESTIONS Q22 option B, and applied as drafted): G0 diagnosis probes (10.8); corruption mode `uniform` (5.4); one probe tokenizer outside the 10.1 retrain rule (10.1). No change to any default, gate, or the main runs.
 
 ## 1. Purpose and scope
 
@@ -170,8 +172,9 @@ Pre-LN transformer: 12 layers, H = 768, 12 heads, MLP 4H with GELU, dropout 0.1,
 
 ### 5.4 Conditioning corruption **[DECISION]** (principle from NCM Appendix F.3; schedule values are guesses to sweep)
 
-`corrupt.mode` is one of `none | swap | noise`.
+`corrupt.mode` is one of `none | swap | uniform | noise`.
 - `swap`: for level j with rate p_j, replace the code at (b,i) with the code at a uniformly random other (batch, position) of the same level. p_j decreases linearly from `p_first` = 0.8 to `p_last` = 0.2 (mean 0.5; NCM found moderate mean rates best).
+- `uniform` (v1.9, vq only; NCM Sec. 3.4 and App. F.3): for level j with rate p_j (the same `p_first` to `p_last` schedule as `swap`), replace the code at (b, i) with the codebook entry E_j[u], u drawn uniformly from 0 to V_k - 1. The draw may return the original code (probability 1/V_k). The input path then treats E_j[u] exactly as it treats a clean code. Targets stay clean. Rejected for the noisy variant, which has no codebook. The default stays `swap`.
 - `noise`: add N(0, s_j^2) to chain codes (noisy variant only), s_j linearly decreasing from 0.5 to 0.1.
 
 ### 5.5 Loss
@@ -253,6 +256,7 @@ L = 32, V = 64, K = 4 (l = [1, 11, 22, 32]), d = 64, d_code = 16, V_k = 64, d_k 
 ### 10.1 Runs and sizes
 
 - Tokenizers: `tok_vq_10k` and `tok_noisy_10k` (10,000 steps at batch 512, 655,360,000 positions each; gate G0a passed). They are reused by every run and retrained only if section 4 changes; a retrain first needs the tokenizer trainer's resume state (TASKS E8).
+- Probe tokenizer (v1.9, 10.8 only): `tok_vq_40k`, the vq tokenizer of the dev configuration trained for 40,000 steps at batch 512 (2,621,440,000 positions; NCM's TinyStories tokenizer had about 15.7B), otherwise unchanged. It may run as a single job of at most 24 hours without the tokenizer trainer's resume state (TASKS E8); a job that dies restarts from step 0. G0a's accuracy bar applies (`acc_full` >= 0.999). It does not replace `tok_vq_10k` unless the researcher adopts it (option C of Q22).
 - Generators and JEPA: dev configuration (5.7), 10,000 steps at batch 1024, milestones every 10% (6.2). One training seed per run (seed 42).
 - Long runs are chained chunks of at most the wall the launch kit plans (whole resume intervals). The first resume of every run is checked: the first metrics record after the resume continues the loss of the record before it (no jump back to the initial loss), and the step and position counters continue.
 
@@ -300,3 +304,15 @@ A from-scratch JEPA run (no warm start, Q14) comes only after all six.
 ### 10.7 Seeds and variance
 
 The reported standard deviation is over sampling seeds. Training variance (v1.8): a second training seed (seed 43; the dev configs use 42) is run for G0 and for G1 noisy + flow before the 10.6 ablations, with the same config, steps and evaluation as 10.4. For these two arms, Table 1 reports the mean final Gen PPL over both training seeds and its spread, next to the sampling-seed std. The other arms have one training seed, and the paper says so.
+
+### 10.8 G0 diagnosis probes (v1.9)
+
+Purpose: find why G0's final Gen PPL (41.83, 3.87x the data row) is about twice NCM's at the same generator budget (App. F.2.3: 18.9 to 19.0, 1.96x its data row). Diagnostic runs; they are not Table 1 rows, and the paper may mention them only in an appendix.
+
+- A probe is `gen_vq_ce_dev` with exactly one change, seed 42, run id `probe_g0_<change>`.
+- It keeps the 10,000-step schedule (`STEPS` unset, so warmup and the cosine decay are G0's). Its wall stops it after `milestone_020` (step 2000) is written. A `STEPS=2000` run would anneal its learning rate by step 2000 and is not a valid probe.
+- Evaluation: `milestone_020` with 256 samples x 5 seeds (6.1). The control is G0's own `milestone_020`: same seed, same schedule, and the same batches (the data stream keeps its own state, apart from the step RNG that the encoding and the corruption draw from).
+- First wave, in this order: (a) `corrupt.mode: uniform` (5.4); (b) `tok_vq_40k` as the tokenizer (10.1), no generator change.
+- Reading: a probe helps when its `milestone_020` Gen PPL is at least 15% below G0's, with H >= 3.8 and `pairwise_agree` <= 0.5. Between 5% and 15% it is inconclusive and may be resumed to `milestone_040` and read again against G0's, since a 2,000-step effect can understate the 10,000-step one. Below 5% it does not help. The sampling std of a merged eval is about 2% (G0's final: 0.72 on 41.83), so 15% is well clear of sampling noise; it says nothing about training-seed noise. **[PROPOSED thresholds, the researcher's choice]**
+- A probe that helps can be resumed to 10,000 steps and become C's G0 run.
+- Decision by Dec 19, the researcher's: option A or C of Q22. Under C, a later SPEC version makes the changes that helped the default, and G0, G1, G2 and E9 rerun on it. A vq-only change (such as `uniform`) needs a counterpart for the noisy arms, chosen by the researcher then: for example keep `swap` for them and state the mismatch, or draw their replacements from the noisy codes' prior. Otherwise the VQ against continuous comparison is no longer matched on corruption.
