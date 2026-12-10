@@ -107,7 +107,7 @@ def _run_merge(root: Path, extra_env: dict[str, str]) -> subprocess.CompletedPro
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"RUN_ID", "SLURM_SUBMIT_DIR", "FINAL"}
+        if key not in {"RUN_ID", "SLURM_SUBMIT_DIR", "FINAL", "SPLIT_EOS"}
     }
     env["SLURM_SUBMIT_DIR"] = str(root)
     env["PATH"] = str(root.parent / "bin") + os.pathsep + env.get("PATH", "")
@@ -199,3 +199,45 @@ def test_merge_rejects_a_final_value_other_than_0_or_1(tmp_path: Path) -> None:
     assert result.returncode == 2
     assert "FINAL" in result.stderr
     assert "PYTHON_ARGS" not in result.stdout
+
+
+@needs_bash
+def test_split_eos_merge_runs_run_eval_merge_split_eos(tmp_path: Path) -> None:
+    """E11 B5: chain.sh --merge-after gives the merge the eval's export, SPLIT_EOS=1 included."""
+    root = _fixture_repo(tmp_path)
+    (root / "results" / "fake_run" / "eval" / "split_eos").mkdir()
+
+    result = _run_merge(root, {"RUN_ID": "fake_run", "SPLIT_EOS": "1"})
+
+    assert result.returncode == 0, result.stderr
+    calls = [line for line in result.stdout.splitlines() if line.startswith("PYTHON_ARGS")]
+    assert calls == ["PYTHON_ARGS scripts/run_eval.py --run_id fake_run --merge --split_eos"]
+
+
+@needs_bash
+def test_split_eos_merge_without_its_directory_fails_loudly(tmp_path: Path) -> None:
+    root = _fixture_repo(tmp_path)
+
+    result = _run_merge(root, {"RUN_ID": "fake_run", "SPLIT_EOS": "1"})
+
+    assert result.returncode == 1
+    assert "eval/split_eos" in result.stderr
+    assert "PYTHON_ARGS" not in result.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("other", [{"FINAL": "1"}, {"SPLIT_EOS": "yes"}])
+def test_split_eos_merge_refuses_final_and_bad_values(
+    tmp_path: Path, other: dict[str, str]
+) -> None:
+    root = _fixture_repo(tmp_path)
+    (root / "results" / "fake_run" / "eval" / "split_eos").mkdir()
+    (root / "results" / "fake_run" / "eval" / "final").mkdir()
+    env = {"RUN_ID": "fake_run", "SPLIT_EOS": "1", **other}
+
+    result = _run_merge(root, env)
+
+    assert result.returncode == 2
+    assert "SPLIT_EOS" in result.stderr or "FINAL" in result.stderr
+    assert "PYTHON_ARGS" not in result.stdout
+

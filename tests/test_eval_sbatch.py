@@ -88,7 +88,7 @@ def _run_eval_sbatch(
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"TOKENIZER", "RUN_ID", "HEAD", "CKPT", "GPT2_MODEL_PATH", "GPT2_LARGE_PATH", "SLURM_SUBMIT_DIR", "SLURM_ARRAY_TASK_ID", "FINAL", "N_SAMPLES", "R2_ONLY"}
+        if key not in {"TOKENIZER", "RUN_ID", "HEAD", "CKPT", "GPT2_MODEL_PATH", "GPT2_LARGE_PATH", "SLURM_SUBMIT_DIR", "SLURM_ARRAY_TASK_ID", "FINAL", "N_SAMPLES", "R2_ONLY", "SPLIT_EOS"}
     }
     env.update({"SLURM_SUBMIT_DIR": str(root), "RUN_ID": "fake_run"})
     env.update(extra_env)
@@ -347,3 +347,50 @@ def test_r2_only_writes_from_array_task_0_only(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "PYTHON_ARGS" not in result.stdout
     assert "task 1" in result.stdout and "R2_ONLY" in result.stdout
+
+
+def test_split_eos_passes_the_flag(tmp_path: Path) -> None:
+    """E11 B5 (SPEC 6.1 v1.10): SPLIT_EOS=1 scores into eval/split_eos/ (run_eval --split_eos)."""
+    root = _fixture_repo(tmp_path)
+    (root / "results" / "fake_run" / "ckpt" / "milestone_020.pt").write_bytes(b"")
+
+    result = _run_eval_sbatch(
+        root, {"SPLIT_EOS": "1", "CKPT": "results/fake_run/ckpt/milestone_020.pt"}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert " --split_eos" in result.stdout
+    assert "--n_samples 256" in result.stdout
+
+
+def test_no_split_eos_means_no_flag(tmp_path: Path) -> None:
+    root = _fixture_repo(tmp_path)
+
+    result = _run_eval_sbatch(root, {})
+
+    assert result.returncode == 0, result.stderr
+    assert "--split_eos" not in result.stdout
+
+
+@pytest.mark.parametrize("value", ["yes", "2", "true"])
+def test_split_eos_accepts_only_0_or_1(tmp_path: Path, value: str) -> None:
+    root = _fixture_repo(tmp_path)
+
+    result = _run_eval_sbatch(root, {"SPLIT_EOS": value})
+
+    assert result.returncode == 2
+    assert "SPLIT_EOS" in result.stderr
+    assert "PYTHON_ARGS" not in result.stdout
+
+
+@pytest.mark.parametrize("other", ["FINAL", "R2_ONLY"])
+def test_split_eos_refuses_final_and_r2_only(tmp_path: Path, other: str) -> None:
+    root = _fixture_repo(tmp_path)
+    env = {"SPLIT_EOS": "1", **(_final_env(root) if other == "FINAL" else {"R2_ONLY": "1"})}
+
+    result = _run_eval_sbatch(root, env)
+
+    assert result.returncode == 2
+    assert "SPLIT_EOS" in result.stderr
+    assert "PYTHON_ARGS" not in result.stdout
+

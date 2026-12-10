@@ -44,8 +44,21 @@ if [[ "${final}" != 0 && "${final}" != 1 ]]; then
   echo "ERROR: FINAL must be 0 or 1, got '${FINAL}'" >&2
   exit 2
 fi
+split_eos="${SPLIT_EOS:-0}"
+if [[ "${split_eos}" != 0 && "${split_eos}" != 1 ]]; then
+  echo "ERROR: SPLIT_EOS must be 0 or 1, got '${SPLIT_EOS}'" >&2
+  exit 2
+fi
+if [[ "${split_eos}" == 1 && "${final}" == 1 ]]; then
+  echo "ERROR: SPLIT_EOS=1 merges eval/split_eos/ and cannot be combined with FINAL=1" >&2
+  exit 2
+fi
 if [[ ! -d "results/${RUN_ID}/eval" ]]; then
   echo "ERROR: results/${RUN_ID}/eval not found; run the eval array first (eval.sbatch)" >&2
+  exit 1
+fi
+if [[ "${split_eos}" == 1 && ! -d "results/${RUN_ID}/eval/split_eos" ]]; then
+  echo "ERROR: results/${RUN_ID}/eval/split_eos not found; run the eval first (eval.sbatch SPLIT_EOS=1)" >&2
   exit 1
 fi
 if [[ "${final}" == 1 && ! -d "results/${RUN_ID}/eval/final" ]]; then
@@ -67,6 +80,9 @@ export PYTHONUNBUFFERED=1
 cmd=(python scripts/run_eval.py --run_id "${RUN_ID}" --merge)
 if [[ "${final}" == 1 ]]; then
   cmd+=(--final)
+fi
+if [[ "${split_eos}" == 1 ]]; then
+  cmd+=(--split_eos)
 fi
 echo "Running: ${cmd[*]}"
 "${cmd[@]}"

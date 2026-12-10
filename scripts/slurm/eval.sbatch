@@ -58,6 +58,10 @@
 # the same step survives. It needs CKPT=results/<RUN_ID>/ckpt/milestone_100.pt,
 # and can run before the 256-sample merge. chain.sh --merge-after passes FINAL=1
 # on to merge.sbatch, which then merges eval/final/ only. FINAL is 0 or 1.
+# SPLIT_EOS=1 (E11 B5, SPEC 6.1 v1.10, 10.8 (c)) writes to results/<RUN_ID>/eval/split_eos/
+# and adds the split_eos score (each sample split at every EOS, pieces scored on
+# their own) next to the 6.1 score of the same samples; merge.sbatch with the same
+# export merges that directory. SPLIT_EOS is 0 or 1, not with FINAL=1 or R2_ONLY=1.
 # Per-level R2 (TASKS E7b): for a regress or flow head (HEAD=regress|flow, or a
 # joint JEPA checkpoint) the array task with seed 0 also writes
 # results/<RUN_ID>/eval/r2/step_<n>.json from the first 1024 windows of
@@ -118,6 +122,15 @@ if [[ "${r2_only}" == 1 && "${HEAD:-}" == ce ]]; then
   echo "ERROR: R2_ONLY=1 needs a regress or flow head (the ce head has no R2), got HEAD=ce" >&2
   exit 2
 fi
+split_eos="${SPLIT_EOS:-0}"
+if [[ "${split_eos}" != 0 && "${split_eos}" != 1 ]]; then
+  echo "ERROR: SPLIT_EOS must be 0 or 1, got '${SPLIT_EOS}'" >&2
+  exit 2
+fi
+if [[ "${split_eos}" == 1 && ( "${final}" == 1 || "${r2_only}" == 1 ) ]]; then
+  echo "ERROR: SPLIT_EOS=1 writes eval/split_eos/ and cannot be combined with FINAL=1 or R2_ONLY=1" >&2
+  exit 2
+fi
 if [[ "${final}" == 1 && -z "${CKPT:-}" ]]; then
   echo "ERROR: FINAL=1 needs CKPT, the final milestone (SPEC 10.4), e.g. CKPT=results/${RUN_ID}/ckpt/milestone_100.pt" >&2
   exit 2
@@ -176,6 +189,9 @@ if [[ -n "${CKPT:-}" ]]; then
 fi
 if [[ "${final}" == 1 ]]; then
   cmd+=(--final)
+fi
+if [[ "${split_eos}" == 1 ]]; then
+  cmd+=(--split_eos)
 fi
 if [[ "${r2_only}" == 1 ]]; then
   if [[ "${seed}" != 0 ]]; then

@@ -25,6 +25,7 @@ from jncm.train_generator import (
 from jncm.train_jepa import train as train_jepa
 from jncm.utils import seed_everything
 from scripts.run_eval import (
+    main,
     apply_head,
     discover_milestones,
     evaluate_checkpoint,
@@ -545,3 +546,95 @@ def test_run_eval_works_with_the_real_scorer_and_its_tokenizer(tmp_path: Path) -
     record = json.loads(aggregate.read_text(encoding="utf-8"))
     assert math.isfinite(record["ppl_mean"]) and record["ppl_mean"] > 1.0
     assert record["h_gpt2_mean"] > 0.0
+
+
+# --- E11 B5: the split_eos diagnostic score (SPEC 6.1 v1.10) ----------------------
+
+
+def _split_run(tmp_path: Path, **kwargs):
+    cfg = _smoke_cfg()
+    tok_ckpt = _save_tokenizer_ckpt(tmp_path, cfg)
+    results = tmp_path / "results"
+    ckpt = _save_generator_ckpt(
+        results / "run_a" / "ckpt" / "milestone_100.pt", cfg, tok_ckpt, step=9, fraction=1.0
+    )
+    options = dict(
+        run_id="run_a",
+        tokenizer_ckpt=tok_ckpt,
+        results_dir=results,
+        n_samples=2,
+        n_seeds=2,
+        ckpt_paths=[ckpt],
+        decode_fn=_decode_fn,
+        scorer=_FakeScorer(),
+        gpt2_tokenizer=_FakeGPT2Tokenizer(),
+        device=torch.device("cpu"),
+        split_eos=True,
+        special_ids=(1, 0),
+    )
+    options.update(kwargs)
+    return cfg, results, ckpt, run_eval(cfg, **options)
+
+
+def test_split_eos_writes_both_scores_into_eval_split_eos(tmp_path: Path) -> None:
+    _, results, _, written = _split_run(tmp_path)
+
+    split_dir = results / "run_a" / "eval" / "split_eos"
+    assert written and all(path.parent == split_dir for path in written)
+    assert not list((results / "run_a" / "eval").glob("step_*.json"))
+    record = json.loads((split_dir / "step_000010.json").read_text(encoding="utf-8"))
+    for key in ("ppl", "ppl_split_eos", "eos_per_sample"):
+        assert f"{key}_mean" in record and f"{key}_std" in record
+        assert len(record[f"{key}_runs"]) == 2
+    shard = json.loads((split_dir / "step_000010.seed_0.json").read_text(encoding="utf-8"))
+    # The fake scorer gives 2.0 nats per token for any text, so every piece too.
+    assert shard["ppl_split_eos"] == pytest.approx(math.exp(2.0))
+    assert shard["eos_per_sample"] >= 0.0
+
+
+def test_a_plain_eval_carries_no_split_eos_keys(tmp_path: Path) -> None:
+    _, results, _, _ = _split_run(tmp_path, split_eos=False)
+
+    record = json.loads(
+        (results / "run_a" / "eval" / "step_000010.json").read_text(encoding="utf-8")
+    )
+    assert "ppl_split_eos_mean" not in record and "eos_per_sample_mean" not in record
+
+
+def test_split_eos_cannot_be_combined_with_final(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="split_eos"):
+        _split_run(tmp_path, final=True)
+
+
+def test_merge_folds_split_eos_shards_and_refuses_a_mix(tmp_path: Path) -> None:
+    cfg, results, ckpt, _ = _split_run(tmp_path, seeds=[0])
+    _split_run_again = dict(
+        run_id="run_a",
+        tokenizer_ckpt=tmp_path / "tok.pt",
+        results_dir=results,
+        n_samples=2,
+        n_seeds=2,
+        seeds=[1],
+        ckpt_paths=[ckpt],
+        decode_fn=_decode_fn,
+        scorer=_FakeScorer(),
+        gpt2_tokenizer=_FakeGPT2Tokenizer(),
+        device=torch.device("cpu"),
+        split_eos=True,
+        special_ids=(1, 0),
+    )
+    run_eval(cfg, **_split_run_again)
+    split_dir = results / "run_a" / "eval" / "split_eos"
+    assert not (split_dir / "step_000010.json").exists()
+
+    main(["--run_id", "run_a", "--results", str(results), "--merge", "--split_eos"])
+    record = json.loads((split_dir / "step_000010.json").read_text(encoding="utf-8"))
+    assert len(record["ppl_split_eos_runs"]) == 2
+
+    shard = split_dir / "step_000010.seed_1.json"
+    data = json.loads(shard.read_text(encoding="utf-8"))
+    del data["ppl_split_eos"]
+    shard.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="ppl_split_eos"):
+        merge_shards(split_dir)
+

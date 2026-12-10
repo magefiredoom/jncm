@@ -76,6 +76,7 @@ from jncm.eval.genppl import (  # noqa: E402
     unigram_entropy,
 )
 from jncm.eval import r2 as r2_eval  # noqa: E402
+from jncm.eval.split_eos import special_token_ids, split_eos_metrics  # noqa: E402
 from jncm.generator.backbone import GeneratorBackbone
 from jncm.generator.heads import LevelHead
 from jncm.generator.sample import sample_tokens
@@ -91,6 +92,9 @@ from jncm.utils import parameter_counts, resolve_device, seed_everything
 SHARD_RE = re.compile(r"^step_\d{6}\.seed_\d+\.json$")
 FINAL_DIR = "final"  # T4.16: results/<run_id>/eval/final/ holds the SPEC 10.4 final eval
 METRIC_KEYS = ("ppl", "h_gpt2", "h_dataset", "unique_frac", "pairwise_agree")
+# E11 B5 (SPEC 6.1 v1.10): eval/split_eos/ holds the 6.1 score plus the split_eos one.
+SPLIT_EOS_DIR = "split_eos"
+SPLIT_EOS_KEYS = ("ppl_split_eos", "eos_per_sample")
 META_KEYS = (
     "run_id",
     "checkpoint",
@@ -261,6 +265,15 @@ def aggregate_records(
         result[f"{key}_mean"] = float(np.mean(values))
         result[f"{key}_std"] = float(np.std(values))
         result[f"{key}_runs"] = values
+    for key in SPLIT_EOS_KEYS:
+        present = [key in record for record in records]
+        if any(present) and not all(present):
+            raise ValueError(f"the records mix shards with and without {key}; nothing merged")
+        if all(present):
+            values = [float(record[key]) for record in records]
+            result[f"{key}_mean"] = float(np.mean(values))
+            result[f"{key}_std"] = float(np.std(values))
+            result[f"{key}_runs"] = values
     result["seeds"] = seeds
     return result
 
@@ -277,8 +290,13 @@ def evaluate_seed(
     scorer: Any,
     gpt2_tokenizer: Any,
     device: torch.device,
+    split_ids: tuple[int, int] | None = None,
 ) -> dict[str, float]:
-    """Sample ``n_samples`` sequences for one seed and compute SPEC 6.1 metrics."""
+    """Sample ``n_samples`` sequences for one seed and compute SPEC 6.1 metrics.
+
+    ``split_ids = (eos_id, pad_id)`` adds the ``split_eos`` score of the same
+    samples (SPEC 6.1 v1.10).
+    """
     generator = torch.Generator(device=device).manual_seed(int(cfg.seed) + int(seed))
     was_training = (tokenizer.training, backbone.training, head.training)
     tokenizer.eval()
@@ -303,6 +321,16 @@ def evaluate_seed(
         ),
     }
     metrics.update(diversity_metrics(id_lists))
+    if split_ids is not None:
+        metrics.update(
+            split_eos_metrics(
+                id_lists,
+                decode_fn=decode_fn,
+                scorer=scorer,
+                eos_id=split_ids[0],
+                pad_id=split_ids[1],
+            )
+        )
     return metrics
 
 
@@ -322,6 +350,7 @@ def evaluate_checkpoint(
     scorer: Any,
     gpt2_tokenizer: Any,
     device: torch.device,
+    split_ids: tuple[int, int] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Score one checkpoint for every requested seed.
 
@@ -358,6 +387,7 @@ def evaluate_checkpoint(
                 scorer=scorer,
                 gpt2_tokenizer=gpt2_tokenizer,
                 device=device,
+                split_ids=split_ids,
             )
         )
         seed_records.append(record)
@@ -467,6 +497,8 @@ def run_eval(
     r2_sequences: int = r2_eval.R2_SEQUENCES,
     r2_batch: int = r2_eval.R2_BATCH,
     r2_flow_draws: int = r2_eval.R2_FLOW_DRAWS,
+    split_eos: bool = False,
+    special_ids: tuple[int, int] | None = None,
 ) -> list[Path]:
     """Evaluate milestone checkpoints and write the eval JSON files.
 
@@ -474,7 +506,12 @@ def run_eval(
     ``r2=True`` (TASKS E7b) adds ``eval/r2/step_<n>.json`` for a regress or flow head
     at the final milestone (``milestone == 1.0``) when ``seeds`` holds 0 and ``final``
     is off; ``r2_only=True`` writes only those, for every checkpoint.
+    ``split_eos=True`` (E11 B5) writes into ``eval/split_eos/`` and adds the SPEC 6.1
+    v1.10 ``split_eos`` score; ``special_ids`` is ``(eos_id, pad_id)``, by default read
+    from ``<data_dir>/tokenizer.json``.
     """
+    if split_eos and (final or r2_only):
+        raise ValueError("split_eos writes eval/split_eos/; it cannot be combined with final or r2_only")
     if r2_only and final:
         raise ValueError("--r2_only writes eval/r2/ only; it cannot be combined with --final")
     if n_samples < 1:
@@ -487,6 +524,8 @@ def run_eval(
     seed_everything(cfg.seed)
     run_dir = Path(results_dir) / run_id
     eval_dir = run_dir / "eval" / FINAL_DIR if final else run_dir / "eval"
+    if split_eos:
+        eval_dir = run_dir / "eval" / SPLIT_EOS_DIR
     if not r2_only:
         eval_dir.mkdir(parents=True, exist_ok=True)
     device_obj = torch.device(device)
@@ -503,8 +542,11 @@ def run_eval(
     )
     if decode_fn is None and not r2_only:
         decode_fn = build_decode_fn(Path(data_dir) / "tokenizer.json")
+    split_ids = None
+    if split_eos:
+        split_ids = special_ids or special_token_ids(Path(data_dir) / "tokenizer.json")
     # One R2 writer per checkpoint: the seed-0 task (TASKS E7b), never --final.
-    write_r2 = r2_only or (r2 and not final and 0 in seed_list)
+    write_r2 = r2_only or (r2 and not final and not split_eos and 0 in seed_list)
     r2_tokens: torch.Tensor | None = None
 
     shared_tokenizer: MultiscaleTokenizer | None = None
@@ -569,6 +611,7 @@ def run_eval(
             scorer=scorer,
             gpt2_tokenizer=gpt2_tokenizer,
             device=device_obj,
+            split_ids=split_ids,
         )
         for record in seed_records:
             path = eval_dir / f"step_{record['step']:06d}.seed_{record['seed']}.json"
@@ -577,6 +620,12 @@ def run_eval(
             print(
                 f"step {record['step']} seed {record['seed']}: "
                 f"Gen PPL {record['ppl']:.2f}, H {record['h_dataset']:.2f}"
+                + (
+                    f", split_eos {record['ppl_split_eos']:.2f}, "
+                    f"EOS/sample {record['eos_per_sample']:.3f}"
+                    if "ppl_split_eos" in record
+                    else ""
+                )
             )
         if aggregate is not None:
             path = eval_dir / f"step_{aggregate['step']:06d}.json"
@@ -706,6 +755,14 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     parser.add_argument(
+        "--split_eos",
+        action="store_true",
+        help=(
+            "E11 B5 (SPEC 6.1 v1.10): also score each sample split at every EOS; write to, "
+            "or with --merge merge only, eval/split_eos/; not with --final or --r2_only"
+        ),
+    )
+    parser.add_argument(
         "--no_r2",
         action="store_true",
         help="skip the eval-time per-level R2 (TASKS E7b) of a regress or flow head",
@@ -723,9 +780,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.r2_only and (args.no_r2 or args.merge or args.final):
         parser.error("--r2_only cannot be combined with --no_r2, --merge or --final")
+    if args.split_eos and (args.final or args.r2_only):
+        parser.error("--split_eos cannot be combined with --final or --r2_only")
 
     run_dir = Path(args.results) / args.run_id
     eval_dir = run_dir / "eval" / FINAL_DIR if args.final else run_dir / "eval"
+    if args.split_eos:
+        eval_dir = run_dir / "eval" / SPLIT_EOS_DIR
     if args.merge:
         for path in merge_shards(eval_dir):
             print(f"wrote {path}")
@@ -762,6 +823,7 @@ def main(argv: list[str] | None = None) -> None:
         gpt2_tokenizer=scorer.tokenizer,
         device=args.device,
         final=args.final,
+        split_eos=args.split_eos,
         **r2_kwargs,
     )
     print(f"wrote {len(paths)} eval records under {eval_dir}")
