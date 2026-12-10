@@ -30,10 +30,11 @@ Add after the tokenizer bullet:
 >
 > - A probe is `gen_vq_ce_dev` with exactly one change, seed 42, run id `probe_g0_<change>`.
 > - It keeps the 10,000-step schedule (`STEPS` unset, so warmup and the cosine decay are G0's). Its wall stops it after `milestone_020` (step 2000) is written. A `STEPS=2000` run would anneal its learning rate by step 2000 and is not a valid probe.
-> - Evaluation: `milestone_020` with 256 samples x 5 seeds (6.1). The control is G0's own `milestone_020`: same seed, same data order, same schedule.
+> - Evaluation: `milestone_020` with 256 samples x 5 seeds (6.1). The control is G0's own `milestone_020`: same seed, same schedule, and the same batches (the data stream keeps its own state, apart from the step RNG that the encoding and the corruption draw from).
 > - First wave, in this order: (a) `corrupt.mode: uniform` (5.4); (b) `tok_vq_40k` as the tokenizer (10.1), no generator change.
-> - Reading: a probe helps when its `milestone_020` Gen PPL is at least 15% below G0's, with H >= 3.8 and `pairwise_agree` <= 0.5. The sampling std of a merged eval is about 2% (G0's final: 0.72 on 41.83), so 15% is well clear of sampling noise; it says nothing about training-seed noise. **[PROPOSED threshold, the researcher's choice]**
-> - Decision by Dec 19, the researcher's: option A or C of Q22. Under C, the changes that helped become the default for every arm in a later SPEC version, and G0, G1, G2 and E9 rerun on it.
+> - Reading: a probe helps when its `milestone_020` Gen PPL is at least 15% below G0's, with H >= 3.8 and `pairwise_agree` <= 0.5. Between 5% and 15% it is inconclusive and may be resumed to `milestone_040` and read again against G0's, since a 2,000-step effect can understate the 10,000-step one. Below 5% it does not help. The sampling std of a merged eval is about 2% (G0's final: 0.72 on 41.83), so 15% is well clear of sampling noise; it says nothing about training-seed noise. **[PROPOSED thresholds, the researcher's choice]**
+> - A probe that helps can be resumed to 10,000 steps and become C's G0 run.
+> - Decision by Dec 19, the researcher's: option A or C of Q22. Under C, a later SPEC version makes the changes that helped the default, and G0, G1, G2 and E9 rerun on it. A vq-only change (such as `uniform`) needs a counterpart for the noisy arms, chosen by the researcher then: for example keep `swap` for them and state the mismatch, or draw their replacements from the noisy codes' prior. Otherwise the VQ against continuous comparison is no longer matched on corruption.
 
 ## 5. Cost and approvals (not SPEC text)
 
