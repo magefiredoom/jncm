@@ -4,6 +4,9 @@ Acceptance:
 - empirical swap rate matches p_j within 0.03;
 - targets are untouched;
 - ``none`` is the identity.
+
+B3a (SPEC 5.4 v1.9): ``uniform`` replaces a chain code at rate p_j by a codebook
+entry E_j[u], u uniform over 0..V_k-1 (may equal the original), vq only.
 """
 
 import pytest
@@ -11,11 +14,13 @@ import torch
 
 from jncm.config import CorruptionConfig, TokenizerConfig
 from jncm.generator import (
+    MODES,
     GeneratorBackbone,
     add_code_noise,
     corrupt_codes,
     linear_schedule,
     swap_codes,
+    uniform_codes,
 )
 from jncm.config import GeneratorConfig
 from jncm.levels import get_level_schedule
@@ -204,3 +209,156 @@ def test_invalid_arguments_raise() -> None:
         swap_codes(codes, [1.5, 0.5, 0.5, 0.5])
     with pytest.raises(ValueError):
         add_code_noise(codes, [0.5, 0.5, -0.1, 0.5])
+
+
+def _codebooks(V_k: int = V, width: int = 4, seed: int = 0) -> list[torch.Tensor]:
+    """One random codebook [V_k, width] per level (distinct rows almost surely)."""
+    gen = torch.Generator().manual_seed(seed)
+    return [torch.randn(V_k, width, generator=gen) for _ in SCHEDULE]
+
+
+def _rows_in(rows: torch.Tensor, book: torch.Tensor) -> torch.Tensor:
+    """For each row of ``rows`` [n, w], the index of the equal row of ``book`` [V, w], or -1."""
+    eq = (rows.unsqueeze(1) == book.unsqueeze(0)).all(dim=-1)  # [n, V]
+    hit = eq.any(dim=1)
+    return torch.where(hit, eq.float().argmax(dim=1), torch.full_like(hit, -1, dtype=torch.long))
+
+
+def test_uniform_is_a_mode() -> None:
+    assert "uniform" in MODES
+    books = _codebooks()
+    codes = [book[torch.zeros(2, length, dtype=torch.long)] for book, length in zip(books, SCHEDULE)]
+    out = corrupt_codes(
+        codes,
+        CorruptionConfig(mode="uniform"),
+        generator=torch.Generator().manual_seed(0),
+        quantizer="vq",
+        codebooks=books,
+    )
+    assert [o.shape for o in out] == [c.shape for c in codes]
+
+
+def test_uniform_rate_matches_schedule() -> None:
+    # A slot changes when it is picked (p_j) and the draw is not its own entry (1 - 1/V).
+    batch = 1024
+    books = _codebooks(V_k=V, width=4, seed=1)
+    gen = torch.Generator().manual_seed(2)
+    codes = [
+        book[torch.randint(0, V, (batch, length), generator=gen)]
+        for book, length in zip(books, SCHEDULE)
+    ]
+    cfg = CorruptionConfig(mode="uniform", p_first=0.8, p_last=0.2)
+    rates = linear_schedule(K, cfg.p_first, cfg.p_last)
+    out = corrupt_codes(
+        codes, cfg, generator=torch.Generator().manual_seed(3), quantizer="vq", codebooks=books
+    )
+    for level, (before, after, rate) in enumerate(zip(codes, out, rates), start=1):
+        assert after.shape == before.shape
+        expected = rate * (1.0 - 1.0 / V)
+        observed = _changed_fraction(before, after)
+        assert abs(observed - expected) < 0.03, (
+            f"level {level}: uniform change rate {observed:.3f} vs {expected:.3f}"
+        )
+
+
+def test_uniform_draws_are_codebook_rows_with_uniform_frequency() -> None:
+    V_small = 8
+    width = 4
+    batch = 2048
+    books = _codebooks(V_k=V_small, width=width, seed=4)
+    # Off-codebook inputs: at rate 1 every output must still be a codebook row.
+    codes = _synthetic_codes(batch=batch, width=width, seed=5)
+    out = uniform_codes(codes, [1.0] * K, books, generator=torch.Generator().manual_seed(6))
+    for level, (after, book) in enumerate(zip(out, books), start=1):
+        idx = _rows_in(after.reshape(-1, width), book)
+        assert bool((idx >= 0).all()), f"level {level}: a draw is not a codebook row"
+        freq = torch.bincount(idx, minlength=V_small).float() / idx.numel()
+        assert torch.all((freq - 1.0 / V_small).abs() < 0.05), (
+            f"level {level}: entry frequencies {freq.tolist()}"
+        )
+
+
+def test_uniform_is_seeded_and_out_of_place() -> None:
+    books = _codebooks(width=8, seed=7)
+    codes = _synthetic_codes(batch=8, width=8, seed=8)
+    snapshot = [c.clone() for c in codes]
+    books_snapshot = [b.clone() for b in books]
+    cfg = CorruptionConfig(mode="uniform")
+
+    def run(seed: int) -> list[torch.Tensor]:
+        return corrupt_codes(
+            codes, cfg, generator=torch.Generator().manual_seed(seed), quantizer="vq", codebooks=books
+        )
+
+    a, b, c = run(4), run(4), run(5)
+    for level, (x, y) in enumerate(zip(a, b), start=1):
+        assert torch.equal(x, y), f"level {level} is not reproducible"
+    assert any(not torch.equal(x, y) for x, y in zip(a, c))
+    for before, after in zip(codes, snapshot):
+        assert torch.equal(before, after), "corruption modified its input"
+    for before, after in zip(books, books_snapshot):
+        assert torch.equal(before, after), "corruption modified a codebook"
+
+
+def test_uniform_invalid_arguments_raise() -> None:
+    books = _codebooks(width=8)
+    codes = _synthetic_codes(batch=4, width=8)
+    cfg = CorruptionConfig(mode="uniform")
+    with pytest.raises(ValueError, match="5.4"):
+        corrupt_codes(codes, cfg, quantizer="noisy", codebooks=books)
+    with pytest.raises(ValueError, match="5.4"):
+        corrupt_codes(codes, cfg, codebooks=books)  # quantizer not given
+    with pytest.raises(ValueError, match="codebook"):
+        corrupt_codes(codes, cfg, quantizer="vq")  # codebooks missing
+    with pytest.raises(ValueError):
+        uniform_codes(codes, [0.5] * K, _codebooks(width=5))  # width mismatch
+    with pytest.raises(ValueError):
+        uniform_codes(codes, [0.5] * K, books[:-1])  # one codebook short
+    with pytest.raises(ValueError):
+        uniform_codes(codes, [0.5] * K, [b[0] for b in books])  # 1-D codebooks
+    with pytest.raises(ValueError):
+        uniform_codes(codes, [0.5, 0.5, 1.5, 0.5], books)  # rate outside [0, 1]
+    with pytest.raises(ValueError):
+        uniform_codes(codes, [0.5] * (K - 1), books)  # one rate short
+    index_codes = [torch.zeros(4, length, dtype=torch.long) for length in SCHEDULE]
+    with pytest.raises(ValueError):
+        uniform_codes(index_codes, [0.5] * K, books)  # indices, not vectors
+
+
+def test_uniform_through_tokenizer_draws_its_codebooks_and_keeps_targets() -> None:
+    seed_everything(0)
+    tok = MultiscaleTokenizer(
+        TokenizerConfig(d=64, K=K, quantizer="vq", V_k=64, d_code=16, d_k=8),
+        L=L,
+        V=V,
+    )
+    tok.eval()
+    backbone = GeneratorBackbone.from_tokenizer(
+        tok, GeneratorConfig(H=32, n_layers=1, n_heads=2, dropout=0.0)
+    )
+    backbone.eval()
+    books = [q.embedding.weight for q in tok.quantizers]
+
+    x = torch.randint(0, V, (4, L), generator=torch.Generator().manual_seed(1))
+    with torch.no_grad():
+        enc = tok.encode(x)
+        reference = [c.clone() for c in enc.codes]
+        targets_before = [t.clone() for t in enc.targets]
+        clean_hidden = backbone.forward_codes(tok, enc.codes)
+        corrupted = corrupt_codes(
+            enc.codes,
+            CorruptionConfig(mode="uniform", p_first=1.0, p_last=1.0),
+            generator=torch.Generator().manual_seed(3),
+            quantizer="vq",
+            codebooks=books,
+        )
+        dirty_hidden = backbone.forward_codes(tok, corrupted)
+
+    for level, (after, book) in enumerate(zip(corrupted, books), start=1):
+        idx = _rows_in(after.reshape(-1, book.shape[1]), book)
+        assert bool((idx >= 0).all()), f"level {level}: not a row of the tokenizer codebook"
+    for level, (now, before) in enumerate(zip(enc.targets, targets_before), start=1):
+        assert torch.equal(now, before), f"level {level} targets changed"
+    for level, (now, before) in enumerate(zip(enc.codes, reference), start=1):
+        assert torch.equal(now, before), f"level {level} encoder codes changed"
+    assert any(not torch.equal(a, b) for a, b in zip(clean_hidden, dirty_hidden))

@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 import torch
 
-from jncm.config import Config, GeneratorTrainConfig, load_config
+from jncm.config import Config, CorruptionConfig, GeneratorTrainConfig, load_config
 from jncm.generator import (
     GeneratorBackbone,
     LevelHead,
@@ -411,6 +411,36 @@ def test_frozen_tokenizer_targets_ignore_bf16_autocast(
         torch.equal(bf16, fp32)
         for bf16, fp32 in zip(codes_bf16, codes_fp32)
     )
+
+
+def test_frozen_codes_uniform_draws_from_the_tokenizer_codebooks() -> None:
+    """B3a (SPEC 5.4 v1.9): the trainer hands each level's codebook to ``uniform``."""
+    cfg = _smoke_cfg()
+    cfg.generator.corrupt = CorruptionConfig(mode="uniform", p_first=1.0, p_last=1.0)
+    seed_everything(0)
+    tokenizer = MultiscaleTokenizer(cfg.tokenizer, L=cfg.L, V=cfg.V)
+    tokenizer.eval()
+    x = torch.randint(0, cfg.V, (2, cfg.L), generator=torch.Generator().manual_seed(1))
+    enc, codes = frozen_codes(tokenizer, x, cfg, generator=torch.Generator().manual_seed(7))
+
+    assert len(codes) == len(enc.codes)
+    for level, (code, quantizer) in enumerate(zip(codes, tokenizer.quantizers), start=1):
+        book = quantizer.embedding.weight
+        rows = code.reshape(-1, book.shape[1])
+        hit = (rows.unsqueeze(1) == book.unsqueeze(0)).all(dim=-1).any(dim=1)
+        assert bool(hit.all()), f"level {level}: a corrupted code is not a codebook row"
+
+
+def test_frozen_codes_uniform_rejects_the_noisy_variant() -> None:
+    """SPEC 5.4: ``uniform`` is vq only; noisy must get that error, not an AttributeError."""
+    cfg = _smoke_cfg(quantizer="noisy")
+    cfg.generator.corrupt = CorruptionConfig(mode="uniform")
+    seed_everything(0)
+    tokenizer = MultiscaleTokenizer(cfg.tokenizer, L=cfg.L, V=cfg.V)
+    tokenizer.eval()
+    x = torch.randint(0, cfg.V, (2, cfg.L))
+    with pytest.raises(ValueError, match="5.4"):
+        frozen_codes(tokenizer, x, cfg, generator=torch.Generator().manual_seed(7))
 
 
 def test_first_metrics_record_logs_parameter_counts(tmp_path: Path) -> None:

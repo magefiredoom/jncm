@@ -8,6 +8,9 @@ Modes (``generator.corrupt.mode``):
 - ``swap``: for level j at rate p_j, replace the code at (b, i) with the code at
   a uniformly random other (batch, position) of the same level. p_j decreases
   linearly from ``p_first`` (level 1) to ``p_last`` (level K).
+- ``uniform`` (v1.9, ``vq`` only): for level j at rate p_j (the same schedule
+  as ``swap``), replace the code at (b, i) with the codebook entry E_j[u], u
+  drawn uniformly from 0..V_k-1; the draw may return the original code.
 - ``noise``: add N(0, s_j^2) to the chain codes of level j (``noisy`` variant
   only). s_j decreases linearly from ``s_first`` to ``s_last``.
 
@@ -22,7 +25,7 @@ import torch
 
 from jncm.config import CorruptionConfig
 
-MODES: tuple[str, ...] = ("none", "swap", "noise")
+MODES: tuple[str, ...] = ("none", "swap", "uniform", "noise")
 
 
 def linear_schedule(K: int, first: float, last: float) -> list[float]:
@@ -112,6 +115,63 @@ def swap_codes(
     return out
 
 
+def uniform_codes(
+    codes: Sequence[torch.Tensor],
+    rates: Sequence[float],
+    codebooks: Sequence[torch.Tensor],
+    generator: torch.Generator | None = None,
+) -> list[torch.Tensor]:
+    """Replace codes at rate p_j by uniformly drawn codebook entries (SPEC 5.4 v1.9).
+
+    For every (batch, position) of level j, with probability p_j the code
+    vector is replaced by E_j[u], u uniform over 0..V_j-1. The draw may return
+    the original entry (probability 1/V_j), as in NCM.
+
+    Args:
+        codes: One float tensor [B, l_j, d_code] per level (code vectors).
+        rates: One probability p_j per level, in [0, 1].
+        codebooks: One codebook E_j of shape [V_j, d_code] per level, on the
+            codes' device.
+        generator: Optional RNG for reproducible draws.
+
+    Returns:
+        New tensors with the same shapes and dtypes as ``codes``.
+    """
+    _check_lengths(rates, codes, "rates")
+    if len(codebooks) != len(codes):
+        raise ValueError(f"got {len(codebooks)} codebooks for {len(codes)} levels")
+    out: list[torch.Tensor] = []
+    for level, (code, rate, book) in enumerate(zip(codes, rates, codebooks), start=1):
+        if not 0.0 <= float(rate) <= 1.0:
+            raise ValueError(f"level {level}: uniform rate must be in [0, 1], got {rate}")
+        if not code.is_floating_point() or code.dim() != 3:
+            raise ValueError(
+                f"level {level}: uniform corruption needs float code vectors "
+                f"[B, l, d_code], got dtype {code.dtype} and shape {tuple(code.shape)}"
+            )
+        if book.dim() != 2 or book.shape[0] < 1:
+            raise ValueError(
+                f"level {level}: codebook must be [V_k, d_code], got {tuple(book.shape)}"
+            )
+        if book.shape[1] != code.shape[-1]:
+            raise ValueError(
+                f"level {level}: codebook width {book.shape[1]} != code width "
+                f"{code.shape[-1]}"
+            )
+        if float(rate) == 0.0:
+            out.append(code)
+            continue
+        n = int(code.shape[0]) * int(code.shape[1])
+        flat = code.reshape(n, code.shape[-1])
+        device = code.device
+        mask = _rand(n, generator, device) < float(rate)
+        pick = torch.randint(0, int(book.shape[0]), (n,), generator=generator, device=device)
+        replacement = book.to(device=device, dtype=code.dtype)[pick]
+        mixed = torch.where(mask.unsqueeze(1), replacement, flat)
+        out.append(mixed.reshape(code.shape))
+    return out
+
+
 def add_code_noise(
     codes: Sequence[torch.Tensor],
     sigmas: Sequence[float],
@@ -155,6 +215,7 @@ def corrupt_codes(
     cfg: CorruptionConfig,
     generator: torch.Generator | None = None,
     quantizer: str | None = None,
+    codebooks: Sequence[torch.Tensor] | None = None,
 ) -> list[torch.Tensor]:
     """Apply the configured corruption to the whole hierarchy (SPEC 5.4).
 
@@ -162,7 +223,9 @@ def corrupt_codes(
         codes: Chain codes, one tensor [B, l_j, ...] per level.
         cfg: ``generator.corrupt`` config (mode and schedule endpoints).
         generator: Optional RNG for reproducible draws.
-        quantizer: Tokenizer variant; ``noise`` requires ``"noisy"``.
+        quantizer: Tokenizer variant; ``noise`` requires ``"noisy"`` and
+            ``uniform`` requires ``"vq"``.
+        codebooks: One codebook [V_k, d_code] per level, needed by ``uniform``.
 
     Returns:
         One corrupted tensor per level, shapes unchanged. ``mode="none"``
@@ -175,6 +238,16 @@ def corrupt_codes(
     if cfg.mode == "swap":
         rates = linear_schedule(len(codes), cfg.p_first, cfg.p_last)
         return swap_codes(codes, rates, generator=generator)
+    if cfg.mode == "uniform":
+        if quantizer != "vq":
+            raise ValueError(
+                "corrupt.mode='uniform' is for the vq variant only "
+                f"(SPEC 5.4), got quantizer={quantizer!r}"
+            )
+        if codebooks is None:
+            raise ValueError("corrupt.mode='uniform' needs the tokenizer's codebooks")
+        rates = linear_schedule(len(codes), cfg.p_first, cfg.p_last)
+        return uniform_codes(codes, rates, codebooks, generator=generator)
     if cfg.mode == "noise":
         if quantizer != "noisy":
             raise ValueError(

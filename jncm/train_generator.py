@@ -225,11 +225,17 @@ def frozen_codes(
     """
     with torch.no_grad(), torch.autocast(device_type=x.device.type, enabled=False):
         enc = tokenizer.encode(x, generator=generator)
+        # B3a (SPEC 5.4 v1.9): ``uniform`` draws from each level's VQ codebook. A
+        # noisy tokenizer has none, so it reaches corrupt_codes and gets its error.
+        codebooks = None
+        if cfg.generator.corrupt.mode == "uniform" and cfg.tokenizer.quantizer == "vq":
+            codebooks = [q.embedding.weight for q in tokenizer.quantizers]
         codes = corrupt_codes(
             enc.codes,
             cfg.generator.corrupt,
             generator=generator,
             quantizer=cfg.tokenizer.quantizer,
+            codebooks=codebooks,
         )
     return enc, codes
 

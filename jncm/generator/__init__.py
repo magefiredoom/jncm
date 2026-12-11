@@ -13,6 +13,7 @@ from jncm.generator.corruption import (
     corrupt_codes,
     linear_schedule,
     swap_codes,
+    uniform_codes,
 )
 from jncm.generator.heads import (
     CEHead,
@@ -49,5 +50,6 @@ __all__ = [
     "sample_tokens",
     "sample_codes",
     "swap_codes",
+    "uniform_codes",
     "weighted_total",
 ]
