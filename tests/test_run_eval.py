@@ -11,6 +11,7 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
@@ -638,3 +639,50 @@ def test_merge_folds_split_eos_shards_and_refuses_a_mix(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="ppl_split_eos"):
         merge_shards(split_dir)
 
+
+
+def test_split_eos_saves_each_seeds_sampled_ids(tmp_path: Path) -> None:
+    """The researcher's yes of 2026-12-11: the G0 re-evals keep their sampled ids."""
+    decoded: list[list[int]] = []
+
+    def recording_decode(ids: list[int]) -> str:
+        decoded.append(list(ids))
+        return _decode_fn(ids)
+
+    cfg, results, _, _ = _split_run(tmp_path, decode_fn=recording_decode)
+
+    split_dir = results / "run_a" / "eval" / "split_eos"
+    ids_dir = split_dir / "ids"
+    assert sorted(p.name for p in ids_dir.iterdir()) == [
+        "step_000010.seed_0.npy",
+        "step_000010.seed_1.npy",
+    ]
+    saved = {seed: np.load(ids_dir / f"step_000010.seed_{seed}.npy") for seed in (0, 1)}
+    for seed, ids in saved.items():
+        assert ids.dtype == np.int32
+        assert ids.shape == (2, cfg.L)
+        assert 0 <= int(ids.min()) and int(ids.max()) < cfg.V
+        shard = json.loads((split_dir / f"step_000010.seed_{seed}.json").read_text(encoding="utf-8"))
+        # The saved ids are the scored samples: each row was decoded for scoring,
+        # and their EOS count is the record's.
+        for row in ids.tolist():
+            assert row in decoded, f"seed {seed}: a saved row was never decoded"
+        assert float((ids == 1).sum(axis=1).mean()) == pytest.approx(shard["eos_per_sample"])
+    assert not np.array_equal(saved[0], saved[1])
+
+    # A second run of the same seed draws the same ids; the merge skips ids/.
+    (tmp_path / "again").mkdir()
+    _split_run(tmp_path / "again", seeds=[0])
+    again = np.load(
+        tmp_path / "again" / "results" / "run_a" / "eval" / "split_eos" / "ids"
+        / "step_000010.seed_0.npy"
+    )
+    assert np.array_equal(again, saved[0])
+    main(["--run_id", "run_a", "--results", str(results), "--merge", "--split_eos"])
+    assert not list(split_dir.rglob("*.tmp"))
+
+
+def test_a_plain_eval_saves_no_ids(tmp_path: Path) -> None:
+    _, results, _, _ = _split_run(tmp_path, split_eos=False)
+
+    assert not list((results / "run_a").rglob("*.npy"))

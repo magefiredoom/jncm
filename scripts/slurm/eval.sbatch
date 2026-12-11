@@ -62,6 +62,8 @@
 # and adds the split_eos score (each sample split at every EOS, pieces scored on
 # their own) next to the 6.1 score of the same samples; merge.sbatch with the same
 # export merges that directory. SPLIT_EOS is 0 or 1, not with FINAL=1 or R2_ONLY=1.
+# It also saves each seed's sampled ids to eval/split_eos/ids/ (int32 .npy, about
+# 128 KB per seed at 256 x 128), which the records pack carries back.
 # Per-level R2 (TASKS E7b): for a regress or flow head (HEAD=regress|flow, or a
 # joint JEPA checkpoint) the array task with seed 0 also writes
 # results/<RUN_ID>/eval/r2/step_<n>.json from the first 1024 windows of

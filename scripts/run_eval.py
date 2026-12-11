@@ -94,6 +94,9 @@ FINAL_DIR = "final"  # T4.16: results/<run_id>/eval/final/ holds the SPEC 10.4 f
 METRIC_KEYS = ("ppl", "h_gpt2", "h_dataset", "unique_frac", "pairwise_agree")
 # E11 B5 (SPEC 6.1 v1.10): eval/split_eos/ holds the 6.1 score plus the split_eos one.
 SPLIT_EOS_DIR = "split_eos"
+# The researcher's yes of 2026-12-11 (E11 B5): split_eos re-evals also keep each
+# seed's sampled dataset ids, int32 [n_samples, L], under eval/split_eos/ids/.
+IDS_DIR = "ids"
 SPLIT_EOS_KEYS = ("ppl_split_eos", "eos_per_sample")
 META_KEYS = (
     "run_id",
@@ -291,11 +294,13 @@ def evaluate_seed(
     gpt2_tokenizer: Any,
     device: torch.device,
     split_ids: tuple[int, int] | None = None,
+    ids_path: Path | None = None,
 ) -> dict[str, float]:
     """Sample ``n_samples`` sequences for one seed and compute SPEC 6.1 metrics.
 
     ``split_ids = (eos_id, pad_id)`` adds the ``split_eos`` score of the same
-    samples (SPEC 6.1 v1.10).
+    samples (SPEC 6.1 v1.10). ``ids_path`` also saves the sampled dataset ids
+    there, int32 [n_samples, L].
     """
     generator = torch.Generator(device=device).manual_seed(int(cfg.seed) + int(seed))
     was_training = (tokenizer.training, backbone.training, head.training)
@@ -311,6 +316,8 @@ def evaluate_seed(
         backbone.train(was_training[1])
         head.train(was_training[2])
 
+    if ids_path is not None:
+        _save_ids(ids_path, tokens)
     id_lists = tokens.tolist()
     texts = [decode_fn(ids) for ids in id_lists]
     metrics: dict[str, float] = {
@@ -334,6 +341,18 @@ def evaluate_seed(
     return metrics
 
 
+def _save_ids(path: Path, tokens: torch.Tensor) -> None:
+    """Write sampled ids [n_samples, L] as int32 ``.npy``, via ``<path>.tmp`` then rename.
+
+    The records pack skips ``*.tmp``, so a pack taken mid-write never holds half a file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as handle:
+        np.save(handle, tokens.detach().cpu().numpy().astype(np.int32))
+    os.replace(tmp, path)
+
+
 def evaluate_checkpoint(
     *,
     cfg: Config,
@@ -351,8 +370,11 @@ def evaluate_checkpoint(
     gpt2_tokenizer: Any,
     device: torch.device,
     split_ids: tuple[int, int] | None = None,
+    ids_dir: Path | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Score one checkpoint for every requested seed.
+
+    ``ids_dir`` saves each seed's sampled ids as ``step_<n>.seed_<i>.npy`` there.
 
     Returns:
         ``(seed_records, aggregate)`` where the aggregate is built only when
@@ -388,6 +410,11 @@ def evaluate_checkpoint(
                 gpt2_tokenizer=gpt2_tokenizer,
                 device=device,
                 split_ids=split_ids,
+                ids_path=(
+                    None
+                    if ids_dir is None
+                    else Path(ids_dir) / f"step_{int(meta['step']):06d}.seed_{int(seed)}.npy"
+                ),
             )
         )
         seed_records.append(record)
@@ -508,7 +535,8 @@ def run_eval(
     is off; ``r2_only=True`` writes only those, for every checkpoint.
     ``split_eos=True`` (E11 B5) writes into ``eval/split_eos/`` and adds the SPEC 6.1
     v1.10 ``split_eos`` score; ``special_ids`` is ``(eos_id, pad_id)``, by default read
-    from ``<data_dir>/tokenizer.json``.
+    from ``<data_dir>/tokenizer.json``. It also saves each seed's sampled ids to
+    ``eval/split_eos/ids/step_<n>.seed_<i>.npy`` (int32 [n_samples, L]).
     """
     if split_eos and (final or r2_only):
         raise ValueError("split_eos writes eval/split_eos/; it cannot be combined with final or r2_only")
@@ -612,6 +640,7 @@ def run_eval(
             gpt2_tokenizer=gpt2_tokenizer,
             device=device_obj,
             split_ids=split_ids,
+            ids_dir=eval_dir / IDS_DIR if split_eos else None,
         )
         for record in seed_records:
             path = eval_dir / f"step_{record['step']:06d}.seed_{record['seed']}.json"
