@@ -5,6 +5,12 @@ Last updated: 2026-11-20 (FIR is back; driven through the user's `newFir` zellij
 Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
+- **2026-12-12: the researcher's yes to resume `probe_g0_uniform` to 10,000 steps on Trillium ("Yes, resume it", given in the planning session while Resume was not running; recorded here for Resume). Not submitted yet.**
+  - Scope: one training job from the probe's `latest.pt` to 10,000 steps, 8 h wall. The probe ran 2.88 s/step including startup, so about 6.5 h from step 2000 (*estimate*).
+  - Then the 5-seed eval of `milestone_100` and its merge.
+  - Read against G0's 41.83 +/- 0.72, the G0 gate (<= 20, H >= 3.8) and NCM's about 19 to 21.
+  - Steps: dry-run first, then submit, then record the job ids under "FIR jobs".
+  - No other job is approved by it: no other probe, and `tok_vq_40k` stays as queued.
 - **2026-12-11 22:46 local: B3 probe (a) `probe_g0_uniform` done: Gen PPL 51.76 +/- 0.75 at `milestone_020` against G0's 64.69 +/- 0.52 (ratio 0.800), in SPEC 10.8's "helps" band (<= 54.99)**; H 3.989 against 4.027, `unique_frac` 1.0 ("FIR jobs", Trillium B3 subsection; Q22 "B3 probe (a)"). Trained 2,500 steps in its 2 h (`TIMEOUT` by design). Records on Trillium only. `tok_vq_40k` (1540860) still `PENDING`.
 - **2026-12-11 20:23 local: E11 B5 done.** G0's `split_eos` / 6.1 ratio is 1.0156 at step 2000 (65.70 vs 64.69) and 1.0023 at step 10000 (41.92 vs 41.83, EOS per sample 0.604 against the data's 0.600): inside 0.930 to 1.028, so the EOS split does not explain the gap (Q22 "B5 re-evals"); how NCM built its 9.67 row stays open. Step 10000's seed 0 was cancelled by Slurm (1540855_0) and re-run as 1541077 at the researcher's yes. Records on Trillium only. `probe_g0_uniform` and `tok_vq_40k` still `PENDING`.
 - **2026-12-11 about 19:45 local: E11's first Trillium jobs are submitted at `f7fb696`** (researcher's "Yes, all four"; "FIR jobs", B5 and B3 subsections): G0's `split_eos` re-evals at `milestone_020` (1540853 eval, 1540854 merge) then `milestone_100` (1540855, 1540856, `afterok` on the first merge); `probe_g0_uniform` (1540857, 02:00:00, then eval 1540858 and merge 1540859); `tok_vq_40k` (1540860, 14:00:00). 23.5 requested GPU-hours in all. All `PENDING` at submission. Main was pushed `5f304e7..f7fb696` and Trillium fast-forwarded to it first. E9 on Nibi is still `PENDING` (watcher on).
