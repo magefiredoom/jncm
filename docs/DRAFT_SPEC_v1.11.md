@@ -3,10 +3,17 @@
 Drafted 2026-12-11 by the planning session at the researcher's "Go ahead and draft it". **NOT APPLIED.** `docs/SPEC.md` (v1.10) stays the text to follow until the researcher says to apply this. Every threshold below is PROPOSED, the researcher's choice.
 
 Why:
-- **The split result.** Probe 10.8 (c) at `milestone_020` came back on 2026-12-11 (merged on Trillium, STATE 9db2eb2):
-  - 6.1 score 64.69 +/- 0.52 (B0 reproduced exactly), `split_eos` 65.70 +/- 0.58, a ratio of 1.016;
-  - EOS per sample 0.519 +/- 0.032, against the data windows' 0.591;
-  - 1.016 is inside the 0.930 to 1.028 "does not explain" band, so splitting at story ends does not explain G0's gap at step 2000.
+- **The split result.** Probe 10.8 (c) is done (2026-12-11, merged on Trillium; QUESTIONS Q22 "B5 re-evals", commit 5396aef):
+
+  | Checkpoint | 6.1 score | `split_eos` | Ratio | EOS per sample |
+  |---|---|---|---|---|
+  | `milestone_020` | 64.69 +/- 0.52 | 65.70 +/- 0.58 | 1.016 | 0.519 |
+  | `milestone_100` | 41.83 +/- 0.72 | 41.92 +/- 0.70 | 1.002 | 0.604 |
+
+  - Both 6.1 scores reproduce the earlier records exactly.
+  - The data windows have 0.591 EOS per sample.
+  - Both ratios are inside the 0.930 to 1.028 "does not explain" band, so splitting at story ends does not explain G0's gap.
+  - Section 3a below therefore changes no reading. It only completes the (c) text and can be dropped.
 - **The larger convention effect is still untested.** On the same validation data, scoring story openings instead of random windows lowers the row by 25.6% (8.04 against 10.80, Q22 "B5 data rows"); the split lowers it by 2.1%. NCM's samples are story openings. G0's samples start mid-story, so (c) cannot see this effect.
 - **G0's own samples contain openings.** In G0's samples, the text after a generated EOS is a story opening that G0 wrote. Scoring those pieces, and the same pieces of real data windows cut the same way, gives a like-for-like openings ratio. It does not depend on how NCM built its 9.67, which is unknown (Q22 item 11).
 - **No GPU is needed.** (c)'s re-evals saved each seed's sampled ids (`eval/split_eos/ids/`, the researcher's yes of 2026-12-11), so this is scored locally on CPU once the files are copied back.
@@ -62,11 +69,11 @@ Now: "It is compared with NCM's 9.67, after E11 has confirmed from NCM's release
 - **Compute:** local CPU only, two checkpoints x 5 seeds plus the data rows at 20 seeds. No submission.
 - **The 0.1% check:** the scorer path has no autocast, half precision or TF32 setting (`jncm/eval/gpt2_lean.py`, `genppl.py`, `run_eval.py`). PyTorch leaves TF32 matmuls off by default, so Trillium scored in fp32 like this PC, and 0.1% leaves ample room. A miss would point to a decode or bookkeeping difference, not precision.
 - **Noise:** openings carry fewer tokens than whole samples, so their seed std may well exceed the 0.8 to 2.4% of the full scores (*estimate*, not measured). Hence the noise rule and the 20 data seeds. G0's side stays at 5 seeds, because more would need the GPU.
-- **Scope:** section 2b (the NCM-style row reported as ours) is housekeeping beyond the openings score. It can be dropped without affecting the rest.
-- **Timing:**
-  - `milestone_020` can be scored as soon as its files are here.
-  - `milestone_100` waits for (c)'s replacement seed-0 task, which needs the researcher's yes in the Resume chat.
-- **Sample size:** at G0's 0.519 EOS per sample, about 130 opening pieces per seed (*estimate*; a generated EOS at a sample's last position leaves no piece).
+- **Scope:** two sections can be dropped without affecting the rest:
+  - 2b, which reports the NCM-style row as ours, is housekeeping beyond the openings score;
+  - 3a, the readings for (c)'s open cases, is moot now that both (c) results fall in a defined band.
+- **Timing:** both checkpoints' ids are saved on Trillium (5 seeds each; `milestone_100`'s seed 0 is the re-run 1541077). Scoring can start once they are copied here.
+- **Sample size:** about 130 opening pieces per seed at `milestone_020` (0.519 EOS per sample) and about 150 at `milestone_100` (0.604). These are *estimates*; a generated EOS at a sample's last position leaves no piece.
 - **What it cannot show:**
   - Whether NCM's 9.67 row is built from openings.
   - How NCM's model scores mid-story text.
