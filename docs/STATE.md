@@ -345,7 +345,7 @@ Submitted with the B5 chains (same shell and checks; see there).
 | 1540859 | `probe_g0_uniform` merge | - | 00:15:00 | `afterok:1540858` | PENDING `Dependency` |
 | 1540860 | `tok_vq_40k` | 40,000 | 14:00:00 | `QUANT=vq`, one job, no resume | PENDING (`None` at first `squeue`) |
 
-Still to check when 1540857 starts: `results/probe_g0_uniform/config.yaml` has `corrupt.mode: uniform` (first run of the `uniform` path on a GPU; UNVERIFIED until then).
+**1540857 ended `TIMEOUT` 02:00:28 on `trig0051` (polled 2026-12-11 22:36 local), as designed.** `results/probe_g0_uniform/config.yaml`: `corrupt: mode: uniform, p_first: 0.8, p_last: 0.2`, `seed: 42`; `git_sha.txt` `f7fb696...-dirty` (untracked `slurm-*.out` in the repo root; G0's own record reads `5f304e7...-dirty` the same way); `ckpt/` holds `latest.pt`, `milestone_010.pt`, `milestone_020.pt`; last metrics record `step 2500`; the log's only line matching traceback, error or nan is Slurm's `CANCELLED ... DUE TO TIME LIMIT`. So the `uniform` path ran 2,500 steps on an H100 without error. Eval 1540858_0 `COMPLETED`; tasks 1 to 4 and merge 1540859 pending.
 
 ## VERIFIED (command + last lines of output)
 
