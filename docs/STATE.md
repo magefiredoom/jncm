@@ -5,7 +5,12 @@ Last updated: 2026-11-20 (FIR is back; driven through the user's `newFir` zellij
 Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
-- **2026-12-16: SPEC v1.12 applied at the researcher's "Apply as drafted"** (corruption mode `prior`, 5.4; `probe_flow_prior`, its step-3,000 reading and the matched pair, 10.8; TASKS E11 B6). No code yet and nothing submitted. Resume's code plan needs the researcher's approval. v1.11 (the openings score) is still a draft and not applied.
+- **2026-12-16: E11 B6 code done (corruption mode `prior`, SPEC 5.4 v1.12; 8be32e2, researcher approved the plan in Resume's chat), with a local dry run of `probe_flow_prior`. Nothing pushed or submitted.** VERIFIED below (local CPU; `prior` has not run on a GPU).
+  - Dry run (`JNCM_SITE=trillium SBATCH_ACCOUNT=ACCT_PLACEHOLDER`, both exit 0): `chain.sh scripts/slurm/gen.sbatch 1 --wall=03:00:00 --export=ALL,HEAD=flow,RUN_ID=probe_flow_prior,TOKENIZER=results/tok_noisy_10k/ckpt/latest.pt,SETS=generator.corrupt.mode=prior`, then `chain.sh scripts/slurm/eval.sbatch 1 --wall=00:30:00 --array=0-4 --export=ALL,HEAD=flow,RUN_ID=probe_flow_prior,TOKENIZER=results/tok_noisy_10k/ckpt/latest.pt --dependency=afterany:<train id> --merge-after`. No `CKPT`, so one array scores `milestone_010` to `milestone_030` and one merge follows. About 5.75 requested GPU-h.
+  - One-difference check against flow's `5f304e7` (`jncm/`, `configs/tinystories_dev.yaml`, `gen.sbatch`): only additions (`uniform`, `prior`, their hand-off in `frozen_codes`, `split_eos.py`) and one config comment; `swap_codes` unchanged. The resolved config differs from flow's saved `config.yaml` in `generator.corrupt.mode` only (75 keys each). Flow's first metrics record has `tok_positions` 655,360,000, to compare when the probe starts.
+  - Needs, each with its own yes: a push, a `git pull` on the cluster that runs it (on Trillium only after 1579980, 1579982 and 1579983 finish; FIR and Nibi have jobs waiting too), and the submission.
+  - The gap reading at `milestone_030` also needs the uniform probe scored at step 3,000. No queued job does that: FIR's 11032411 scores `milestone_100` only, and Trillium's uniform run stopped at step 2,500.
+- **2026-12-16: SPEC v1.12 applied at the researcher's "Apply as drafted"** (corruption mode `prior`, 5.4; `probe_flow_prior`, its step-3,000 reading and the matched pair, 10.8; TASKS E11 B6). The code is done since (B6, the bullet above); nothing submitted. v1.11 (the openings score) is still a draft and not applied.
 - **2026-12-16 10:01 local: `tok_vq_40k` passed G0a's bar (`acc_full` 0.99998 at step 40000) and `probe_g0_tok40k` is submitted on Trillium** (1579980 train, 1579982 eval, 1579983 merge; researcher's "Yes, if it passes" in Resume's chat). All `PENDING` at submission. Read `milestone_020` against G0's 64.69: helps at <= 54.99, does not help above 61.46. Details: "FIR jobs", B4 subsection.
   - FIR's `probe_g0_uniform_fir` (11032409, 11032411, 11032412) and E9's six jobs on Nibi were all still `PENDING` at about 09:55 local on 2026-12-16.
 - **2026-12-15, night: the researcher's conditional yes for `probe_g0_tok40k` on Trillium ("Yes, submit it", planning session; passed to Resume). SUBMITTED 2026-12-16, see the bullet above.**
@@ -396,6 +401,11 @@ SPEC 10.8 (b): G0 with one change, the tokenizer (`results/tok_vq_40k/ckpt/lates
 | 1579983 | `probe_g0_tok40k` | - | 00:15:00 | merge, `afterok:1579982` | PENDING (`Dependency`) |
 
 ## VERIFIED (command + last lines of output)
+
+### E11 B6 corruption mode `prior` - VERIFIED 2026-12-16 (local CPU; not on any cluster)
+- Red first: `.venv/Scripts/python.exe -m pytest -q tests/test_generator_corruption.py tests/test_train_generator.py tests/test_jepa_joint.py -k prior` -> `11 failed, 67 deselected in 3.01s` (no `prior_codes`, no `sigmas` argument, `Unknown corrupt.mode: 'prior'`).
+- Green: the same three files without `-k` -> `78 passed, 1 warning in 145.08s (0:02:25)`. The tests check: rate within 0.03 of p_j, rate 0 is the identity; at sigma 0 every row equals `NoisyChannelQuantizer.norm(g)` with the draw order mask, g, eps'; the added noise has sigma_j's std within 0.02 and the other codes are bit-identical; the replacement does not depend on the input; seeded and out-of-place; `frozen_codes` passes each level's own `sigma_k`; a flow step trains every parameter; vq, missing sigmas and `joint_loss` raise citing SPEC 5.4.
+- Fast suite: `.venv/Scripts/python.exe -m pytest -q -m "not slow"` -> `711 passed, 1 skipped, 5 deselected, 1 warning in 233.57s (0:03:53)`.
 
 ### E11 B3a corruption mode `uniform` - VERIFIED 2026-12-10 (local CPU; not on any cluster)
 - Red first: `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/test_generator_corruption.py` -> `ImportError: cannot import name 'uniform_codes' from 'jncm.generator'`; `tests/test_train_generator.py -k uniform` -> `2 failed` (`ValueError: Unknown corrupt.mode: 'uniform'` and, for noisy, `Regex pattern did not match ... '5.4'`).
