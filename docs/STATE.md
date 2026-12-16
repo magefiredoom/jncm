@@ -5,6 +5,11 @@ Last updated: 2026-11-20 (FIR is back; driven through the user's `newFir` zellij
 Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
+- **2026-12-15, night: the researcher's conditional yes for `probe_g0_tok40k` on Trillium ("Yes, submit it", planning session; passed to Resume). Not submitted yet.**
+  - Condition: `tok_vq_40k` (1540860) passes G0a's bar first (`acc_full` >= 0.999, SPEC 10.1). If it misses, failed or still runs, submit nothing.
+  - Scope: SPEC 10.8 (b), one change from G0 (the tokenizer), 2 h wall, then the 5-seed eval of `milestone_020` and its merge (4.5 requested GPU-h). Read against 64.69: helps at <= 54.99, does not help above 61.46.
+  - Waits for a Trillium pane for jncm (the researcher's login).
+  - Plan to Feb 1: `docs/PLAN_2026-12-15.md`. Its decision rule and its other requests are not approved yet.
 - **2026-12-15, evening: the paper's results are drafted and it has diagrams (planning session, the researcher's "Sure, draft the results section; also add a few diagrams alongside plots to the paper").** It describes the current main runs, so option A of Q22; C would replace the numbers.
   - Text: `paper/draft.md` abstract, introduction, 4.3 with Table 1, limitations, Appendices A and B. Every number comes from the local 256 x 5 records, except Appendix A's G0 probes (records on Trillium, marked in the text).
   - Figures: three method diagrams (`scripts/plot_diagrams.py`), the collapse figure (`scripts/plot_fig_d.py`), and Figures A, B and C redrawn with one colour and marker per arm (`scripts/paper_style.py`).
