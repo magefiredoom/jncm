@@ -37,6 +37,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.paper_style import BLUE, ORANGE  # noqa: E402
+
 VQ_RUN = "tok_vq_10k"
 NOISY_RUN = "tok_noisy_10k"
 NOISY_RANK_SCALE = 7.0
@@ -117,10 +122,10 @@ def plot_levels(vq: dict, noisy: dict, out: Path) -> Path:
     levels = list(range(1, len(vq_acc) + 1))
     fig, (left, right) = plt.subplots(1, 2, figsize=FIG_SIZE, layout="constrained")
 
-    left.plot(levels, vq_acc, "o-", color="#1f77b4", label=f"vq ({VQ_RUN})",
+    left.plot(levels, vq_acc, "o-", color=BLUE, label="vq",
               markersize=4)
-    left.plot(levels, noisy_acc, "s--", color="#d62728",
-              label=f"noisy ({NOISY_RUN})", markersize=4)
+    left.plot(levels, noisy_acc, "s--", color=ORANGE,
+              label="continuous", markersize=4)
     # Hollow marker on the vq level-1 point (coarsest level, the 0.125 cap).
     left.plot(
         levels[0],
@@ -128,14 +133,14 @@ def plot_levels(vq: dict, noisy: dict, out: Path) -> Path:
         marker="o",
         markersize=6,
         markerfacecolor="none",
-        markeredgecolor="#1f77b4",
+        markeredgecolor=BLUE,
         markeredgewidth=1.2,
         linestyle="none",
         zorder=5,
     )
-    left.set_title("C1  cumulative accuracy per level", fontsize=8)
+    left.set_title("reconstruction from the first k levels", fontsize=8)
     left.set_xlabel("level (1 = coarsest)", fontsize=7)
-    left.set_ylabel("acc_cum (exact-token accuracy)", fontsize=7)
+    left.set_ylabel("exact-token accuracy", fontsize=7)
     # Headroom above 1.0 keeps the per-point labels off the top spine.
     left.set_ylim(0.0, 1.12)
     left.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
@@ -149,20 +154,20 @@ def plot_levels(vq: dict, noisy: dict, out: Path) -> Path:
     right.axhline(LEVEL1_CAP, color="grey", linestyle=":", linewidth=1,
                   label=LEVEL1_CAP_LABEL)
     if vq_usage is not None:
-        right.plot(levels, vq_usage, "o-", color="#1f77b4",
-                   label="vq codebook_usage", markersize=4)
+        right.plot(levels, vq_usage, "o-", color=BLUE,
+                   label="vq: codebook entries in use", markersize=4)
     if noisy_rank is not None:
         right.plot(
             levels,
             noisy_rank,
             "s--",
-            color="#d62728",
-            label=f"noisy eff_rank / {NOISY_RANK_SCALE:.0f}",
+            color=ORANGE,
+            label=f"continuous: effective rank / {NOISY_RANK_SCALE:.0f}",
             markersize=4,
         )
-    right.set_title("C2  level diagnostics", fontsize=8)
+    right.set_title("how much of each code space is used", fontsize=8)
     right.set_xlabel("level (1 = coarsest)", fontsize=7)
-    right.set_ylabel("fraction of the level code space used", fontsize=7)
+    right.set_ylabel("fraction of the code space used", fontsize=7)
     right.set_ylim(0.0, 1.08)
     right.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
     right.grid(alpha=0.3)
@@ -176,11 +181,6 @@ def plot_levels(vq: dict, noisy: dict, out: Path) -> Path:
         frameon=False,
     )
 
-    fig.suptitle(
-        f"Figure C: tokenizers at step {vq.get('step')} (vq) / "
-        f"{noisy.get('step')} (noisy)",
-        fontsize=7,
-    )
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=DPI)
     plt.close(fig)

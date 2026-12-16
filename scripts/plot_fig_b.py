@@ -44,6 +44,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.paper_results import DAGGER, PILOT_PREFIXES  # noqa: E402
+from scripts.paper_style import arm_style  # noqa: E402
 
 R2_DIR = "r2"  # results/<run>/eval/r2/ (jncm.eval.r2.R2_DIR; not imported, no torch here)
 NOT_LOGGED = "not logged"
@@ -56,11 +57,8 @@ R2_ARMS = [
     ("continuous + regression", "gen_noisy_regress_dev"),
     ("JEPA (base)", "jepa_base_dev"),
 ]
-COLORS = {"vq": "#1f77b4", "continuous": "#d62728",
-          "continuous + flow": "#d62728", "continuous + regression": "#ff7f0e",
-          "JEPA (base)": "#2ca02c"}
-EXTRA_COLORS = ["#9467bd", "#8c564b", "#e377c2"]
 FIG_SIZE = (7.0, 2.9)
+ALONE_SIZE = (4.2, 2.7)  # the predictor panel without the Figure C repeat
 DPI = 300
 
 
@@ -115,7 +113,8 @@ def collect(results_dir: Path, arms: list[tuple[str, str]], key: str) -> list[di
             "values": None if record is None else [float(v) for v in record[key]],
             "step": None if record is None else record.get("step"),
             "reasons": reasons_for(results_dir, run_id),
-            "color": COLORS.get(label, EXTRA_COLORS[index % len(EXTRA_COLORS)]),
+            "color": arm_style(label, index).color,
+            "marker": arm_style(label, index).marker,
         })
     return entries
 
@@ -154,7 +153,8 @@ def collect_r2(results_dir: Path, arms: list[tuple[str, str]]) -> list[dict[str,
             "settings": {} if record is None else {
                 key: record[key] for key in R2_SETTINGS + ("r2_flow_draws",) if key in record},
             "reasons": reasons_for(results_dir, run_id),
-            "color": COLORS.get(label, EXTRA_COLORS[index % len(EXTRA_COLORS)]),
+            "color": arm_style(label, index).color,
+            "marker": arm_style(label, index).marker,
         })
     return entries
 
@@ -180,7 +180,7 @@ def _draw(ax: Any, entries: list[dict[str, Any]]) -> list[str]:
         levels = list(range(1, len(entry["values"]) + 1))
         style = "--" if entry["reasons"] else "-"
         label = entry["label"] + (f" {DAGGER}" if entry["reasons"] else "")
-        ax.plot(levels, entry["values"], style, marker="o", markersize=3,
+        ax.plot(levels, entry["values"], style, marker=entry["marker"], markersize=4,
                 linewidth=1.4, color=entry["color"], label=label)
     ax.set_xlabel("level k (1 = coarsest)", fontsize=8)
     ax.grid(True, alpha=0.25, linewidth=0.5)
@@ -188,17 +188,22 @@ def _draw(ax: Any, entries: list[dict[str, Any]]) -> list[str]:
     return absent
 
 
-def plot(recon: list[dict[str, Any]], r2: list[dict[str, Any]], out_path: Path) -> bool:
-    """Draw both panels; returns True when the figure is a placeholder."""
+def plot(recon: list[dict[str, Any]], r2: list[dict[str, Any]], out_path: Path,
+         r2_alone: bool = False) -> bool:
+    """Draw both panels, or only the predictors'; True when a placeholder."""
+    recon = [] if r2_alone else recon
     drawn = [e for e in recon + r2 if e["values"] is not None]
     if not drawn:
         raise ValueError("no run carries acc_cum or r2; nothing to plot")
     placeholder = any(e["reasons"] for e in drawn) or any(
         e["values"] is None for e in recon + r2)
-    fig, (left, right) = plt.subplots(1, 2, figsize=FIG_SIZE)
-    _draw(left, recon)
-    left.set_ylabel("exact-token accuracy, first k levels", fontsize=8)
-    left.set_ylim(0.0, 1.02)
+    if r2_alone:
+        fig, right = plt.subplots(figsize=ALONE_SIZE)
+    else:
+        fig, (left, right) = plt.subplots(1, 2, figsize=FIG_SIZE)
+        _draw(left, recon)
+        left.set_ylabel("exact-token accuracy, first k levels", fontsize=8)
+        left.set_ylim(0.0, 1.02)
     missing_r2 = _draw(right, r2)
     right.axhline(0.0, color="grey", linestyle=":", linewidth=1)
     right.set_ylabel(r"predictor $R^2_k$", fontsize=8)
@@ -207,7 +212,7 @@ def plot(recon: list[dict[str, Any]], r2: list[dict[str, Any]], out_path: Path) 
     if missing_r2:
         right.set_title("no eval-time R2: " + ", ".join(missing_r2),
                         fontsize=6, color="#555555")
-    for ax in (left, right):
+    for ax in fig.axes:
         if ax.get_legend_handles_labels()[0]:
             ax.legend(fontsize=6, frameon=False, loc="upper left")
     if placeholder:
@@ -240,12 +245,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument("--recon", action="append", metavar="LABEL=RUN_ID")
     parser.add_argument("--r2", action="append", metavar="LABEL=RUN_ID")
+    parser.add_argument("--r2_alone", action="store_true",
+                        help="only the predictor panel (the left one repeats Figure C)")
     parser.add_argument("--out", type=Path, default=Path("figures/fig_b_levels.png"))
     args = parser.parse_args(argv)
     recon = collect(args.results, override(RECON_ARMS, args.recon), "acc_cum")
     r2 = collect_r2(args.results, override(R2_ARMS, args.r2))
     check_r2_settings(r2)
-    placeholder = plot(recon, r2, args.out)
+    placeholder = plot(recon, r2, args.out, args.r2_alone)
     print(markdown("acc_cum", recon))
     print(markdown("r2", r2))
     for e in recon + r2:
