@@ -5,6 +5,12 @@ Last updated: 2026-11-20 (FIR is back; driven through the user's `newFir` zellij
 Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
+- **2026-12-15, evening: the paper's results are drafted and it has diagrams (planning session, the researcher's "Sure, draft the results section; also add a few diagrams alongside plots to the paper").** It describes the current main runs, so option A of Q22; C would replace the numbers.
+  - Text: `paper/draft.md` abstract, introduction, 4.3 with Table 1, limitations, Appendices A and B. Every number comes from the local 256 x 5 records, except Appendix A's G0 probes (records on Trillium, marked in the text).
+  - Figures: three method diagrams (`scripts/plot_diagrams.py`), the collapse figure (`scripts/plot_fig_d.py`), and Figures A, B and C redrawn with one colour and marker per arm (`scripts/paper_style.py`).
+  - `gate_report.py` has now run on the real records: G0 FAIL, G1 FAIL, G2 FAIL under both accountings. G2's reference arm is the collapsed regression run (ASSUMPTION for the paper text in QUESTIONS Q23).
+  - Two corrections. Regression, not vq, has the lowest Gen PPL at every milestone, with H never above 3.72. And flow's training step is 4% slower than vq's in the main runs (2.81 s against 2.71 s, the `DONE` files), not "under 3%" as SPEC 5.3 and TASKS P1a say from the FIR pilots.
+  - Open: `FINAL=1`, E9, E10 (triggered), E6, the AI-use disclosure.
 - **2026-12-12: the researcher's yes to resume `probe_g0_uniform` to 10,000 steps on Trillium ("Yes, resume it", given in the planning session while Resume was not running; recorded here for Resume). Not submitted yet.**
   - Scope: one training job from the probe's `latest.pt` to 10,000 steps, 8 h wall. The probe ran 2.88 s/step including startup, so about 6.5 h from step 2000 (*estimate*).
   - Then the 5-seed eval of `milestone_100` and its merge.
