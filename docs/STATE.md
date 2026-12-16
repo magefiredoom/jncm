@@ -6,7 +6,9 @@ Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
 - **2026-12-16: SPEC v1.12 applied at the researcher's "Apply as drafted"** (corruption mode `prior`, 5.4; `probe_flow_prior`, its step-3,000 reading and the matched pair, 10.8; TASKS E11 B6). No code yet and nothing submitted. Resume's code plan needs the researcher's approval. v1.11 (the openings score) is still a draft and not applied.
-- **2026-12-15, night: the researcher's conditional yes for `probe_g0_tok40k` on Trillium ("Yes, submit it", planning session; passed to Resume). Not submitted yet.**
+- **2026-12-16 10:01 local: `tok_vq_40k` passed G0a's bar (`acc_full` 0.99998 at step 40000) and `probe_g0_tok40k` is submitted on Trillium** (1579980 train, 1579982 eval, 1579983 merge; researcher's "Yes, if it passes" in Resume's chat). All `PENDING` at submission. Read `milestone_020` against G0's 64.69: helps at <= 54.99, does not help above 61.46. Details: "FIR jobs", B4 subsection.
+  - FIR's `probe_g0_uniform_fir` (11032409, 11032411, 11032412) and E9's six jobs on Nibi were all still `PENDING` at about 09:55 local on 2026-12-16.
+- **2026-12-15, night: the researcher's conditional yes for `probe_g0_tok40k` on Trillium ("Yes, submit it", planning session; passed to Resume). SUBMITTED 2026-12-16, see the bullet above.**
   - Condition: `tok_vq_40k` (1540860) passes G0a's bar first (`acc_full` >= 0.999, SPEC 10.1). If it misses, failed or still runs, submit nothing.
   - Scope: SPEC 10.8 (b), one change from G0 (the tokenizer), 2 h wall, then the 5-seed eval of `milestone_020` and its merge (4.5 requested GPU-h). Read against 64.69: helps at <= 54.99, does not help above 61.46.
   - Waits for a Trillium pane for jncm (the researcher's login).
@@ -368,7 +370,7 @@ Submitted with the B5 chains (same shell and checks; see there).
 | 1540857 | `probe_g0_uniform` | 10,000 (schedule; ends `TIMEOUT` after `milestone_020` by design) | 02:00:00 | `HEAD=ce`, `TOKENIZER=results/tok_vq_10k/ckpt/latest.pt`, `SETS=generator.corrupt.mode=uniform` | PENDING `Priority` |
 | 1540858 | `probe_g0_uniform` eval | - | 00:30:00 | array 0-4, `CKPT=.../milestone_020.pt`, `afterany:1540857` | PENDING `Dependency` |
 | 1540859 | `probe_g0_uniform` merge | - | 00:15:00 | `afterok:1540858` | PENDING `Dependency` |
-| 1540860 | `tok_vq_40k` | 40,000 | 14:00:00 | `QUANT=vq`, one job, no resume | PENDING (`None` at first `squeue`) |
+| 1540860 | `tok_vq_40k` | 40,000 | 14:00:00 | `QUANT=vq`, one job, no resume | COMPLETED `08:28:08`, `0:0`, ended 2026-12-12T10:53:59 cluster time; step 40000 `acc_full` 0.9999847 -> G0a bar PASS (>= 0.999); 0.7617 s/step |
 
 **1540857 ended `TIMEOUT` 02:00:28 on `trig0051` (polled 2026-12-11 22:36 local), as designed.** `results/probe_g0_uniform/config.yaml`: `corrupt: mode: uniform, p_first: 0.8, p_last: 0.2`, `seed: 42`; `git_sha.txt` `f7fb696...-dirty` (untracked `slurm-*.out` in the repo root; G0's own record reads `5f304e7...-dirty` the same way); `ckpt/` holds `latest.pt`, `milestone_010.pt`, `milestone_020.pt`; last metrics record `step 2500`; the log's only line matching traceback, error or nan is Slurm's `CANCELLED ... DUE TO TIME LIMIT`. So the `uniform` path ran 2,500 steps on an H100 without error. Evals 1540858_[0-4] `COMPLETED` (00:00:18 to 00:00:27, 0 lines matching traceback or error in each log) and merge 1540859 `COMPLETED` 00:00:10 (polled 22:46 local). Result: `probe_g0_uniform` at `milestone_020` (Trillium, `f7fb696`; merged `results/probe_g0_uniform/eval/step_002000.json`, 256 x 5 seeds, `total_positions` 917,504,000, equal to G0's): Gen PPL 51.7638 +/- 0.7509 against G0's 64.6943 +/- 0.5224, ratio 0.800 (20.0% lower), inside SPEC 10.8's "helps" band (<= 54.99); `h_gpt2_mean` 3.989 (G0 4.027, -0.038), `h_dataset_mean` 3.972 (G0 3.998), `unique_frac` 1.0, `pairwise_agree` 0.0167 (G0 0.0156).
 
@@ -382,6 +384,16 @@ Backup for the Trillium resume while the researcher uses Trillium for other work
 | 11032412 | `probe_g0_uniform_fir` merge | - | 00:15:00 | `afterok:11032411` | PENDING `Dependency` |
 
 To check: `config.yaml` has `corrupt.mode: uniform` when it starts. Read `milestone_100` against G0's 41.83 +/- 0.72. `milestone_020` can also be compared with the Trillium probe's 51.76 (same seed 42, other cluster), which needs an extra eval.
+
+### E11 B4 `probe_g0_tok40k` on Trillium, submitted 2026-12-16 10:01 local at `f7fb696` (Resume; researcher's "Yes, if it passes")
+
+SPEC 10.8 (b): G0 with one change, the tokenizer (`results/tok_vq_40k/ckpt/latest.pt`); seed 42, corruption `swap`, 10,000-step schedule (`STEPS` unset). Checked before: 1540860 `COMPLETED`; `DONE` at step 40000; last `metrics.jsonl` record step 40000, `acc_full` 0.9999847, `tok_positions` 2,621,440,000; `latest.pt` written 2026-12-12T10:53:58, the job's end; `results/probe_g0_tok40k` absent; tracked tree clean; no launch variable left in the shell; dry runs on Trillium exit 0. `sacct -o SubmitLine` of 1579980 shows the dry run's export list.
+
+| Job | Run id | STEPS | Limit | What | State |
+|---|---|---|---|---|---|
+| 1579980 | `probe_g0_tok40k` | unset (10,000 schedule) | 02:00:00 | training, stopped by its wall after `milestone_020` (TIMEOUT expected) | PENDING |
+| 1579982 | `probe_g0_tok40k` | - | 00:30:00 | eval array 0-4 of `milestone_020.pt`, `afterany:1579980` | PENDING (`Dependency`) |
+| 1579983 | `probe_g0_tok40k` | - | 00:15:00 | merge, `afterok:1579982` | PENDING (`Dependency`) |
 
 ## VERIFIED (command + last lines of output)
 
