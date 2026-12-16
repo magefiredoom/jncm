@@ -1,6 +1,6 @@
 # Draft SPEC v1.12: the continuous counterpart of uniform corruption (TASKS E11, QUESTIONS Q22 item 2, PLAN 2026-12-15 section 3)
 
-Drafted 2026-12-16 by the planning session at the researcher's "Yes, draft it". **NOT APPLIED.** `docs/SPEC.md` (v1.10) stays the text to follow until the researcher says to apply this. It does not depend on the v1.11 draft (the story-openings score): either can be applied without the other. If v1.11 is shelved, this one takes its number.
+Drafted 2026-12-16 by the planning session at the researcher's "Yes, draft it". **APPLIED to `docs/SPEC.md` as drafted on 2026-12-16 at the researcher's "Apply as drafted"**, with both optional parts (3b and 3c; in the SPEC, 3c comes first). SPEC.md is now the text to follow; this file is the record of the draft. It does not depend on the v1.11 draft (the story-openings score), which has not been applied.
 
 Why:
 - **The discrete model got a better corruption, the continuous one did not.** Uniform corruption lowers the discrete model's Gen PPL at step 2,000 from 64.69 to 51.76 (a ratio of 0.800, one training seed). It draws replacements from a codebook, so it cannot run on continuous codes. Without a counterpart, nobody can say whether a better corruption would change the gap between the two.
@@ -56,7 +56,7 @@ At step 2,000 the flow model is still falling fast: 297.32 there and 163.31 at s
   - vq and joint mode raise an error that names SPEC 5.4.
 - **Run:** one training job with a 2 h wall, then the 5-seed eval and its merge: 4.5 requested GPU-hours, about 2 of actual running time (*estimate*; flow trains at 2.81 s per step). The matched pair of 3b would add about 6 more. The second reading of 3c makes the wall 3 h and adds a second eval, about 1 more. (All *estimates*.)
 - **Check before submitting:** the same one-difference check Resume ran for `probe_g0_uniform`. Diff `jncm/`, `configs/tinystories_dev.yaml` and `scripts/slurm/gen.sbatch` between the commit in flow's `git_sha.txt` (`5f304e7`) and the commit the probe runs from. Only the new mode and eval-only code may differ.
-- **Approvals still needed:** applying this text, Resume's code plan, a push with a `git pull` on the cluster, and the submission. The push itself does not touch queued jobs. The `git pull` does change the code that jobs waiting on that cluster will run, so Resume checks for them first.
+- **Approvals still needed:** Resume's code plan, a push with a `git pull` on the cluster, and the submission. The push itself does not touch queued jobs. The `git pull` does change the code that jobs waiting on that cluster will run, so Resume checks for them first.
 - **Timing:** it will probably land after Dec 19. The A or C decision does not wait for it.
 - **What it cannot show:**
   - whether a different continuous corruption would do better. It tests one counterpart, the closest one to `uniform`;

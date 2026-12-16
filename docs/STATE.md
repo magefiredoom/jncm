@@ -5,6 +5,7 @@ Last updated: 2026-11-20 (FIR is back; driven through the user's `newFir` zellij
 Rule: newest information wins. Rewrite sections; do not append history.
 
 ## Current position
+- **2026-12-16: SPEC v1.12 applied at the researcher's "Apply as drafted"** (corruption mode `prior`, 5.4; `probe_flow_prior`, its step-3,000 reading and the matched pair, 10.8; TASKS E11 B6). No code yet and nothing submitted. Resume's code plan needs the researcher's approval. v1.11 (the openings score) is still a draft and not applied.
 - **2026-12-15, night: the researcher's conditional yes for `probe_g0_tok40k` on Trillium ("Yes, submit it", planning session; passed to Resume). Not submitted yet.**
   - Condition: `tok_vq_40k` (1540860) passes G0a's bar first (`acc_full` >= 0.999, SPEC 10.1). If it misses, failed or still runs, submit nothing.
   - Scope: SPEC 10.8 (b), one change from G0 (the tokenizer), 2 h wall, then the 5-seed eval of `milestone_020` and its merge (4.5 requested GPU-h). Read against 64.69: helps at <= 54.99, does not help above 61.46.

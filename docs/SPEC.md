@@ -1,4 +1,4 @@
-# SPEC — jncm (v1.10, 2026-12-10)
+# SPEC — jncm (v1.12, 2026-12-16)
 
 Source of truth for all implementation work. Items tagged **[DECISION]** are design choices that are NOT taken from the NCM paper. They belong to the researcher; do not change them, and record any problem you find in docs/QUESTIONS.md.
 
@@ -21,6 +21,8 @@ Source of truth for all implementation work. Items tagged **[DECISION]** are des
 **v1.9 changes** (2026-12-09; drafted by the agent at the researcher's request, QUESTIONS Q22 option B, and applied as drafted): G0 diagnosis probes (10.8); corruption mode `uniform` (5.4); one probe tokenizer outside the 10.1 retrain rule (10.1). No change to any default, gate, or the main runs.
 
 **v1.10 changes** (2026-12-10; drafted by the agent at the researcher's request, QUESTIONS Q22 item 11, and applied as drafted): a diagnostic scoring variant `split_eos` and an NCM-style data row (6.1); an eval-only G0 probe (10.8). No change to the headline metric, any gate, or the main runs.
+
+**v1.12 changes** (2026-12-16; drafted by the agent at the researcher's request, QUESTIONS Q22 item 2, and applied as drafted; v1.11 is a draft that has not been applied): corruption mode `prior` (5.4, noisy only) and the probe `probe_flow_prior` (10.8), the continuous counterpart of `uniform` and `probe_g0_uniform`. No change to any default, gate, or the main runs.
 
 ## 1. Purpose and scope
 
@@ -174,9 +176,10 @@ Pre-LN transformer: 12 layers, H = 768, 12 heads, MLP 4H with GELU, dropout 0.1,
 
 ### 5.4 Conditioning corruption **[DECISION]** (principle from NCM Appendix F.3; schedule values are guesses to sweep)
 
-`corrupt.mode` is one of `none | swap | uniform | noise`.
+`corrupt.mode` is one of `none | swap | uniform | prior | noise`.
 - `swap`: for level j with rate p_j, replace the code at (b,i) with the code at a uniformly random other (batch, position) of the same level. p_j decreases linearly from `p_first` = 0.8 to `p_last` = 0.2 (mean 0.5; NCM found moderate mean rates best).
 - `uniform` (v1.9, vq only; NCM Sec. 3.4 and App. F.3): for level j with rate p_j (the same `p_first` to `p_last` schedule as `swap`), replace the code at (b, i) with the codebook entry E_j[u], u drawn uniformly from 0 to V_k - 1. The draw may return the original code (probability 1/V_k). The input path then treats E_j[u] exactly as it treats a clean code. Targets stay clean. Rejected for the noisy variant, which has no codebook. The default stays `swap`.
+- `prior` (v1.12, noisy only; the counterpart of `uniform`): for level j with rate p_j (the same `p_first` to `p_last` schedule as `swap`), replace the chain code at (b, i) with a random valid one, `LayerNorm(g) + sigma_j * eps'`, where g and eps' are fresh draws from N(0, I) in d_j dimensions, the LayerNorm is that of 4.3 (no affine), and sigma_j is the tokenizer's channel noise. The replacement therefore has the power and the noise level of a real chain code and carries no information about the text. Codes that are not replaced keep their own channel noise. The mask is drawn first, then g, then eps', all from the step RNG. Targets stay clean. Rejected for the vq variant, which has `uniform`, and in joint mode (8), where no run uses it. The default stays `swap`.
 - `noise`: add N(0, s_j^2) to chain codes (noisy variant only), s_j linearly decreasing from 0.5 to 0.1.
 
 ### 5.5 Loss
@@ -318,6 +321,12 @@ Purpose: find why G0's final Gen PPL (41.83, 3.87x the data row) is about twice 
 - Evaluation: `milestone_020` with 256 samples x 5 seeds (6.1). The control is G0's own `milestone_020`: same seed, same schedule, and the same batches (the data stream keeps its own state, apart from the step RNG that the encoding and the corruption draw from).
 - First wave, in this order: (a) `corrupt.mode: uniform` (5.4); (b) `tok_vq_40k` as the tokenizer (10.1), no generator change.
 - (c) Eval only, no training (v1.10): G0's `milestone_020` and `milestone_100` are sampled again (256 x 5, the 6.1 seeds) and each sample is scored both ways, the 6.1 score and `split_eos`. The data row is scored both ways too (locally). Reading: if G0's `split_eos` ratio to the `split_eos` data row is at least 15% below its 6.1 ratio (3.87 at `milestone_100`), the scoring convention explains part of the gap. If G0's EOS rate is close to the data's 0.600 and the ratio moves less than 5%, it does not. **[PROPOSED thresholds, the researcher's choice]**
+- Counterpart probe `probe_flow_prior` (v1.12): `gen_noisy_flow_dev` with exactly one change, `corrupt.mode: prior` (5.4), seed 42. It follows the rules above, with flow's own `milestone_020` as its control (297.32 +/- 6.66, H 4.15): the 10,000-step schedule, a wall that stops it after `milestone_020`, and 256 samples x 5 seeds. It asks whether a better corruption would change the gap between discrete and continuous codes. It is not part of the A or C decision.
+  - Does it help? As in the Reading bullet below, with H >= 3.8 and `pairwise_agree` <= 0.5: yes at 252.72 or lower; inconclusive from there to 282.45, where it may be resumed to `milestone_040`; no above 282.45.
+  - What it says about the gap: compare its ratio to its control with that of `probe_g0_uniform` (0.800). Above 0.70 and below 0.90, both arms gain about alike, so the corruption does not explain the gap of Table 1. At 0.70 or lower, `swap` held the continuous arm back more, and Table 1 probably overstates the gap. At 0.90 or higher, the discrete arm gains more, and Table 1 probably understates it; at 0.95 or higher, only the discrete arm gains. One seed and an early step support no stronger wording.
+  - The paper reports both ratios whatever the result. **[PROPOSED thresholds, the researcher's choice]**
+- `probe_flow_prior` trains on to `milestone_030`, and both milestones are evaluated. The control there is flow's 163.31 +/- 3.74, so it helps at 138.81 or lower and does not help above 155.14. If the two milestones fall in different bands, the probe is inconclusive. The gap reading at `milestone_030` also needs `probe_g0_uniform` evaluated there, against G0's 59.47; its full-length run saves that checkpoint.
+- Matched pair (v1.12): if `probe_g0_uniform` and `probe_flow_prior` both help at `milestone_020`, `probe_flow_prior` is also resumed to 10,000 steps and evaluated like 10.4. The paper may then report the two full-length runs as a labelled pair ("each arm with its best tested corruption") beside Table 1. Table 1 keeps its four arms, all trained with `swap`, and the gates (10.5) are judged on those only.
 - Reading: a probe helps when its `milestone_020` Gen PPL is at least 15% below G0's, with H >= 3.8 and `pairwise_agree` <= 0.5. Between 5% and 15% it is inconclusive and may be resumed to `milestone_040` and read again against G0's, since a 2,000-step effect can understate the 10,000-step one. Below 5% it does not help. The sampling std of a merged eval is about 2% (G0's final: 0.72 on 41.83), so 15% is well clear of sampling noise; it says nothing about training-seed noise. **[PROPOSED thresholds, the researcher's choice]**
 - A probe that helps can be resumed to 10,000 steps and become C's G0 run.
 - Decision by Dec 19, the researcher's: option A or C of Q22. Under C, a later SPEC version makes the changes that helped the default, and G0, G1, G2 and E9 rerun on it. A vq-only change (such as `uniform`) needs a counterpart for the noisy arms, chosen by the researcher then: for example keep `swap` for them and state the mismatch, or draw their replacements from the noisy codes' prior. Otherwise the VQ against continuous comparison is no longer matched on corruption.
