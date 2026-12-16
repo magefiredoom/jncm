@@ -370,6 +370,22 @@ def test_joint_prediction_path_reaches_encoder_conditioning() -> None:
     assert grad is not None and grad.abs().sum().item() > 0.0
 
 
+def test_joint_loss_rejects_prior_corruption() -> None:
+    """SPEC 5.4 v1.12: ``prior`` is for staged runs; no joint run uses it."""
+    cfg = _cfg()
+    cfg.generator.corrupt.mode = "prior"
+    tokenizer, backbone, head = _build(cfg)
+    with pytest.raises(ValueError, match="5.4.*joint"):
+        joint_loss(
+            cfg,
+            tokenizer,
+            backbone,
+            head,
+            _batch(cfg),
+            generator=torch.Generator().manual_seed(0),
+        )
+
+
 def test_joint_loss_rejects_phase1_configs() -> None:
     cfg = _cfg()
     cfg.tokenizer.quantizer = "vq"

@@ -230,12 +230,18 @@ def frozen_codes(
         codebooks = None
         if cfg.generator.corrupt.mode == "uniform" and cfg.tokenizer.quantizer == "vq":
             codebooks = [q.embedding.weight for q in tokenizer.quantizers]
+        # B6 (SPEC 5.4 v1.12): ``prior`` adds each level's channel noise. A vq
+        # tokenizer has none, so it reaches corrupt_codes and gets its error.
+        sigmas = None
+        if cfg.generator.corrupt.mode == "prior" and cfg.tokenizer.quantizer == "noisy":
+            sigmas = [q.sigma_k for q in tokenizer.quantizers]
         codes = corrupt_codes(
             enc.codes,
             cfg.generator.corrupt,
             generator=generator,
             quantizer=cfg.tokenizer.quantizer,
             codebooks=codebooks,
+            sigmas=sigmas,
         )
     return enc, codes
 

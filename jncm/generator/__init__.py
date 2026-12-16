@@ -12,6 +12,7 @@ from jncm.generator.corruption import (
     add_code_noise,
     corrupt_codes,
     linear_schedule,
+    prior_codes,
     swap_codes,
     uniform_codes,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "corrupt_codes",
     "level_weights",
     "linear_schedule",
+    "prior_codes",
     "sample_tokens",
     "sample_codes",
     "swap_codes",

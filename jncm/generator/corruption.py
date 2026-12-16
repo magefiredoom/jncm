@@ -11,6 +11,9 @@ Modes (``generator.corrupt.mode``):
 - ``uniform`` (v1.9, ``vq`` only): for level j at rate p_j (the same schedule
   as ``swap``), replace the code at (b, i) with the codebook entry E_j[u], u
   drawn uniformly from 0..V_k-1; the draw may return the original code.
+- ``prior`` (v1.12, ``noisy`` staged runs only; the counterpart of ``uniform``):
+  for level j at rate p_j (the same schedule), replace the code at (b, i) with a
+  random valid one, LayerNorm(g) + sigma_j * eps', g and eps' fresh N(0, I).
 - ``noise``: add N(0, s_j^2) to the chain codes of level j (``noisy`` variant
   only). s_j decreases linearly from ``s_first`` to ``s_last``.
 
@@ -22,10 +25,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import torch
+import torch.nn.functional as F
 
 from jncm.config import CorruptionConfig
 
-MODES: tuple[str, ...] = ("none", "swap", "uniform", "noise")
+MODES: tuple[str, ...] = ("none", "swap", "uniform", "prior", "noise")
+
+# The eps of the channel's power constraint (SPEC 4.3, NoisyChannelQuantizer.norm).
+CHANNEL_NORM_EPS = 1e-8
 
 
 def linear_schedule(K: int, first: float, last: float) -> list[float]:
@@ -172,6 +179,56 @@ def uniform_codes(
     return out
 
 
+def prior_codes(
+    codes: Sequence[torch.Tensor],
+    rates: Sequence[float],
+    sigmas: Sequence[float],
+    generator: torch.Generator | None = None,
+) -> list[torch.Tensor]:
+    """Replace codes at rate p_j by random valid channel codes (SPEC 5.4 v1.12).
+
+    For every (batch, position) of level j, with probability p_j the code is
+    replaced by ``LayerNorm(g) + sigma_j * eps'``: the power and noise level of
+    a real chain code (SPEC 4.3) and no information about the text. The other
+    codes keep their own channel noise. Draw order per level: mask, g, eps'.
+
+    Args:
+        codes: One float tensor [B, l_j, d_j] per level (noisy chain codes).
+        rates: One probability p_j per level, in [0, 1].
+        sigmas: The tokenizer's channel noise std sigma_j >= 0 per level.
+        generator: Optional RNG for reproducible draws.
+
+    Returns:
+        New tensors with the same shapes and dtypes as ``codes``.
+    """
+    _check_lengths(rates, codes, "rates")
+    _check_lengths(sigmas, codes, "sigmas")
+    out: list[torch.Tensor] = []
+    for level, (code, rate, sigma) in enumerate(zip(codes, rates, sigmas), start=1):
+        if not 0.0 <= float(rate) <= 1.0:
+            raise ValueError(f"level {level}: prior rate must be in [0, 1], got {rate}")
+        if float(sigma) < 0.0:
+            raise ValueError(f"level {level}: channel sigma must be >= 0, got {sigma}")
+        if not code.is_floating_point() or code.dim() != 3:
+            raise ValueError(
+                f"level {level}: prior corruption needs float code vectors "
+                f"[B, l, d_k], got dtype {code.dtype} and shape {tuple(code.shape)}"
+            )
+        if float(rate) == 0.0:
+            out.append(code)
+            continue
+        n, width = int(code.shape[0]) * int(code.shape[1]), int(code.shape[-1])
+        flat = code.reshape(n, width)
+        draw = {"generator": generator, "device": code.device, "dtype": code.dtype}
+        mask = _rand(n, generator, code.device) < float(rate)
+        clean = F.layer_norm(torch.randn(n, width, **draw), (width,), eps=CHANNEL_NORM_EPS)
+        # Drawn at sigma 0 too, so the random stream does not depend on sigma.
+        replacement = clean + float(sigma) * torch.randn(n, width, **draw)
+        mixed = torch.where(mask.unsqueeze(1), replacement, flat)
+        out.append(mixed.reshape(code.shape))
+    return out
+
+
 def add_code_noise(
     codes: Sequence[torch.Tensor],
     sigmas: Sequence[float],
@@ -216,6 +273,7 @@ def corrupt_codes(
     generator: torch.Generator | None = None,
     quantizer: str | None = None,
     codebooks: Sequence[torch.Tensor] | None = None,
+    sigmas: Sequence[float] | None = None,
 ) -> list[torch.Tensor]:
     """Apply the configured corruption to the whole hierarchy (SPEC 5.4).
 
@@ -223,9 +281,11 @@ def corrupt_codes(
         codes: Chain codes, one tensor [B, l_j, ...] per level.
         cfg: ``generator.corrupt`` config (mode and schedule endpoints).
         generator: Optional RNG for reproducible draws.
-        quantizer: Tokenizer variant; ``noise`` requires ``"noisy"`` and
-            ``uniform`` requires ``"vq"``.
+        quantizer: Tokenizer variant; ``noise`` and ``prior`` require ``"noisy"``
+            and ``uniform`` requires ``"vq"``.
         codebooks: One codebook [V_k, d_code] per level, needed by ``uniform``.
+        sigmas: The tokenizer's channel noise sigma_k per level, needed by
+            ``prior``. Only the staged trainer passes it.
 
     Returns:
         One corrupted tensor per level, shapes unchanged. ``mode="none"``
@@ -248,6 +308,19 @@ def corrupt_codes(
             raise ValueError("corrupt.mode='uniform' needs the tokenizer's codebooks")
         rates = linear_schedule(len(codes), cfg.p_first, cfg.p_last)
         return uniform_codes(codes, rates, codebooks, generator=generator)
+    if cfg.mode == "prior":
+        if quantizer != "noisy":
+            raise ValueError(
+                "corrupt.mode='prior' is for the noisy variant only "
+                f"(SPEC 5.4), got quantizer={quantizer!r}"
+            )
+        if sigmas is None:
+            raise ValueError(
+                "corrupt.mode='prior' needs the tokenizer's channel noise sigma_k, "
+                "which only the staged trainer passes (SPEC 5.4: rejected in joint mode)"
+            )
+        rates = linear_schedule(len(codes), cfg.p_first, cfg.p_last)
+        return prior_codes(codes, rates, sigmas, generator=generator)
     if cfg.mode == "noise":
         if quantizer != "noisy":
             raise ValueError(

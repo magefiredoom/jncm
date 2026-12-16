@@ -30,7 +30,7 @@ class TokenizerConfig:
 
 @dataclass
 class CorruptionConfig:
-    mode: str = "none"  # "none" | "swap" | "uniform" (vq only) | "noise"
+    mode: str = "none"  # "none" | "swap" | "uniform" (vq only) | "prior" (noisy only) | "noise"
     p_first: float = 0.8
     p_last: float = 0.2
     s_first: float = 0.5

@@ -7,11 +7,15 @@ Acceptance:
 
 B3a (SPEC 5.4 v1.9): ``uniform`` replaces a chain code at rate p_j by a codebook
 entry E_j[u], u uniform over 0..V_k-1 (may equal the original), vq only.
+
+B6 (SPEC 5.4 v1.12): ``prior`` replaces a chain code at rate p_j by a random valid
+one, LayerNorm(g) + sigma_j * eps', noisy staged runs only.
 """
 
 import pytest
 import torch
 
+import jncm.generator as jg
 from jncm.config import CorruptionConfig, TokenizerConfig
 from jncm.generator import (
     MODES,
@@ -25,6 +29,7 @@ from jncm.generator import (
 from jncm.config import GeneratorConfig
 from jncm.levels import get_level_schedule
 from jncm.tokenizer import MultiscaleTokenizer
+from jncm.tokenizer.noisy import NoisyChannelQuantizer
 from jncm.utils import seed_everything
 
 L = 32
@@ -362,3 +367,149 @@ def test_uniform_through_tokenizer_draws_its_codebooks_and_keeps_targets() -> No
     for level, (now, before) in enumerate(zip(enc.codes, reference), start=1):
         assert torch.equal(now, before), f"level {level} encoder codes changed"
     assert any(not torch.equal(a, b) for a, b in zip(clean_hidden, dirty_hidden))
+
+
+def _prior_cfg(rate: float | None = None) -> CorruptionConfig:
+    """``prior`` at swap's default rates, or at one rate for every level."""
+    if rate is None:
+        return CorruptionConfig(mode="prior", p_first=0.8, p_last=0.2)
+    return CorruptionConfig(mode="prior", p_first=rate, p_last=rate)
+
+
+def test_prior_is_a_mode() -> None:
+    assert "prior" in MODES
+    codes = _synthetic_codes(batch=4)
+    out = corrupt_codes(
+        codes,
+        _prior_cfg(),
+        generator=torch.Generator().manual_seed(0),
+        quantizer="noisy",
+        sigmas=[0.4] * K,
+    )
+    for before, after in zip(codes, out):
+        assert after.shape == before.shape
+        assert after.dtype == before.dtype
+        assert torch.isfinite(after).all()
+
+
+def test_prior_rate_matches_schedule_and_rate_zero_is_identity() -> None:
+    codes = _synthetic_codes(batch=1024, seed=3)
+    rates = linear_schedule(K, 0.8, 0.2)
+    out = corrupt_codes(
+        codes,
+        _prior_cfg(),
+        generator=torch.Generator().manual_seed(11),
+        quantizer="noisy",
+        sigmas=[0.4] * K,
+    )
+    for level, (before, after, rate) in enumerate(zip(codes, out, rates), start=1):
+        observed = _changed_fraction(before, after)
+        assert abs(observed - rate) < 0.03, (
+            f"level {level}: prior rate {observed:.3f} vs p_j={rate:.3f}"
+        )
+
+    untouched = jg.prior_codes(
+        codes, [0.0] * K, [0.4] * K, generator=torch.Generator().manual_seed(1)
+    )
+    for before, after in zip(codes, untouched):
+        assert torch.equal(before, after)
+
+
+def test_prior_without_noise_is_the_channel_layernorm_of_a_gaussian() -> None:
+    """Zero mean and unit power per row, drawn mask, then g, then eps' per level."""
+    width = 8
+    codes = _synthetic_codes(batch=64, width=width, seed=2)
+    out = jg.prior_codes(
+        codes, [1.0] * K, [0.0] * K, generator=torch.Generator().manual_seed(9)
+    )
+    norm = NoisyChannelQuantizer(d_in=4, d_k=width).norm
+    replay = torch.Generator().manual_seed(9)
+    for level, (code, after) in enumerate(zip(codes, out), start=1):
+        rows = after.reshape(-1, width)
+        assert float(rows.mean(dim=1).abs().max()) < 1e-4, f"level {level}: mean"
+        power = rows.pow(2).mean(dim=1)
+        assert float((power - 1.0).abs().max()) < 1e-4, f"level {level}: power"
+
+        n = code.shape[0] * code.shape[1]
+        torch.rand(n, generator=replay)  # the mask
+        g = torch.randn(n, width, generator=replay)
+        torch.randn(n, width, generator=replay)  # eps', drawn at sigma 0 too
+        assert torch.equal(rows, norm(g)), f"level {level}: not LayerNorm(g)"
+
+
+def test_prior_adds_the_channel_noise_and_keeps_the_other_codes() -> None:
+    codes = _synthetic_codes(batch=512, seed=4)
+    rates = linear_schedule(K, 0.8, 0.2)
+    sigmas = [0.4, 0.4, 0.2, 0.6]
+    clean = jg.prior_codes(
+        codes, rates, [0.0] * K, generator=torch.Generator().manual_seed(6)
+    )
+    noisy = jg.prior_codes(
+        codes, rates, sigmas, generator=torch.Generator().manual_seed(6)
+    )
+    for level, (before, a, b, sigma) in enumerate(
+        zip(codes, clean, noisy, sigmas), start=1
+    ):
+        replaced = (a != before).any(dim=-1)
+        assert 0 < int(replaced.sum()) < replaced.numel()
+        assert torch.equal(b[~replaced], before[~replaced]), f"level {level}: kept code changed"
+        observed = float((b - a)[replaced].std())
+        assert abs(observed - sigma) < 0.02, (
+            f"level {level}: channel noise std {observed:.3f} vs sigma_j={sigma}"
+        )
+
+
+def test_prior_replacement_does_not_depend_on_the_input() -> None:
+    first = jg.prior_codes(
+        _synthetic_codes(seed=0), [1.0] * K, [0.4] * K,
+        generator=torch.Generator().manual_seed(5),
+    )
+    second = jg.prior_codes(
+        _synthetic_codes(seed=1), [1.0] * K, [0.4] * K,
+        generator=torch.Generator().manual_seed(5),
+    )
+    for level, (a, b) in enumerate(zip(first, second), start=1):
+        assert torch.equal(a, b), f"level {level}: the replacement depends on the code"
+
+
+def test_prior_is_seeded_and_out_of_place() -> None:
+    codes = _synthetic_codes(batch=8, seed=7)
+    snapshot = [c.clone() for c in codes]
+
+    def run(seed: int) -> list[torch.Tensor]:
+        return corrupt_codes(
+            codes,
+            _prior_cfg(),
+            generator=torch.Generator().manual_seed(seed),
+            quantizer="noisy",
+            sigmas=[0.4] * K,
+        )
+
+    a, b, c = run(4), run(4), run(5)
+    for level, (x, y) in enumerate(zip(a, b), start=1):
+        assert torch.equal(x, y), f"level {level} is not reproducible"
+    assert any(not torch.equal(x, y) for x, y in zip(a, c))
+    for now, before in zip(codes, snapshot):
+        assert torch.equal(now, before), "corruption modified its input"
+
+
+def test_prior_invalid_arguments_raise() -> None:
+    codes = _synthetic_codes(batch=4)
+    sigmas = [0.4] * K
+    with pytest.raises(ValueError, match="5.4"):
+        corrupt_codes(codes, _prior_cfg(), quantizer="vq", sigmas=sigmas)
+    with pytest.raises(ValueError, match="5.4"):
+        corrupt_codes(codes, _prior_cfg(), sigmas=sigmas)  # quantizer not given
+    with pytest.raises(ValueError, match="5.4"):
+        corrupt_codes(codes, _prior_cfg(), quantizer="noisy")  # sigmas missing
+    with pytest.raises(ValueError, match="rate"):
+        jg.prior_codes(codes, [0.5, 0.5, 1.5, 0.5], sigmas)
+    with pytest.raises(ValueError, match="sigma"):
+        jg.prior_codes(codes, [0.5] * K, [0.4, 0.4, -0.1, 0.4])
+    with pytest.raises(ValueError, match="sigmas"):
+        jg.prior_codes(codes, [0.5] * K, sigmas[:-1])
+    with pytest.raises(ValueError, match="rates"):
+        jg.prior_codes(codes, [0.5] * (K - 1), sigmas)
+    index_codes = [torch.zeros(4, length, dtype=torch.long) for length in SCHEDULE]
+    with pytest.raises(ValueError, match="float"):
+        jg.prior_codes(index_codes, [0.5] * K, sigmas)

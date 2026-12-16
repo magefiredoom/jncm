@@ -37,6 +37,7 @@ from jncm.generator import (
     corrupt_codes,
     weighted_total,
 )
+import jncm.generator as jg
 import jncm.train_generator as tg
 from jncm.tokenizer import MultiscaleTokenizer
 from jncm.train_generator import (
@@ -441,6 +442,71 @@ def test_frozen_codes_uniform_rejects_the_noisy_variant() -> None:
     x = torch.randint(0, cfg.V, (2, cfg.L))
     with pytest.raises(ValueError, match="5.4"):
         frozen_codes(tokenizer, x, cfg, generator=torch.Generator().manual_seed(7))
+
+
+def test_frozen_codes_prior_uses_each_levels_channel_noise() -> None:
+    """B6 (SPEC 5.4 v1.12): the trainer hands each level's sigma_k to ``prior``."""
+    cfg = _smoke_cfg(head="flow", quantizer="noisy")
+    cfg.generator.corrupt = CorruptionConfig(mode="prior", p_first=1.0, p_last=1.0)
+    seed_everything(0)
+    tokenizer = MultiscaleTokenizer(cfg.tokenizer, L=cfg.L, V=cfg.V)
+    tokenizer.eval()
+    sigmas = [0.1 * (level + 1) for level in range(len(tokenizer.quantizers))]
+    for quantizer, sigma in zip(tokenizer.quantizers, sigmas):
+        quantizer.sigma_k = sigma
+    x = torch.randint(0, cfg.V, (4, cfg.L), generator=torch.Generator().manual_seed(1))
+    enc, codes = frozen_codes(tokenizer, x, cfg, generator=torch.Generator().manual_seed(7))
+
+    replay = torch.Generator().manual_seed(7)
+    with torch.no_grad():
+        reference = tokenizer.encode(x, generator=replay)
+        expected = jg.prior_codes(
+            reference.codes, [1.0] * len(sigmas), sigmas, generator=replay
+        )
+    for level, (got, want) in enumerate(zip(codes, expected), start=1):
+        assert torch.equal(got, want), f"level {level}: not prior at its own sigma_k"
+
+    cfg.generator.corrupt = CorruptionConfig(mode="swap")
+    swapped, _ = frozen_codes(tokenizer, x, cfg, generator=torch.Generator().manual_seed(7))
+    for level, (a, b) in enumerate(zip(enc.targets, swapped.targets), start=1):
+        assert torch.equal(a, b), f"level {level}: prior changed the clean targets"
+
+
+def test_frozen_codes_prior_rejects_the_vq_variant() -> None:
+    """SPEC 5.4: ``prior`` is noisy only; vq must get that error, not an AttributeError."""
+    cfg = _smoke_cfg()
+    cfg.generator.corrupt = CorruptionConfig(mode="prior")
+    seed_everything(0)
+    tokenizer = MultiscaleTokenizer(cfg.tokenizer, L=cfg.L, V=cfg.V)
+    tokenizer.eval()
+    x = torch.randint(0, cfg.V, (2, cfg.L))
+    with pytest.raises(ValueError, match="5.4"):
+        frozen_codes(tokenizer, x, cfg, generator=torch.Generator().manual_seed(7))
+
+
+def test_flow_loss_under_prior_trains_every_parameter() -> None:
+    """B6: one flow step with ``prior`` has a finite loss and no parameter left out."""
+    cfg = _smoke_cfg(head="flow", quantizer="noisy")
+    cfg.generator.corrupt = CorruptionConfig(mode="prior")
+    seed_everything(0)
+    tokenizer = MultiscaleTokenizer(cfg.tokenizer, L=cfg.L, V=cfg.V)
+    tokenizer.eval()
+    backbone, head = build_generator(cfg, tokenizer)
+    x = torch.randint(0, cfg.V, (4, cfg.L), generator=torch.Generator().manual_seed(1))
+    loss, per_level = compute_generator_loss(
+        tokenizer, backbone, head, x, cfg, generator=torch.Generator().manual_seed(7)
+    )
+    assert math.isfinite(float(loss))
+    assert all(math.isfinite(float(value)) for value in per_level)
+    loss.backward()
+    missing = [
+        name
+        for name, param in (
+            list(backbone.named_parameters()) + list(head.named_parameters())
+        )
+        if param.requires_grad and param.grad is None
+    ]
+    assert not missing, f"parameters without a gradient: {missing}"
 
 
 def test_first_metrics_record_logs_parameter_counts(tmp_path: Path) -> None:
