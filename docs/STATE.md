@@ -396,9 +396,11 @@ SPEC 10.8 (b): G0 with one change, the tokenizer (`results/tok_vq_40k/ckpt/lates
 
 | Job | Run id | STEPS | Limit | What | State |
 |---|---|---|---|---|---|
-| 1579980 | `probe_g0_tok40k` | unset (10,000 schedule) | 02:00:00 | training, stopped by its wall after `milestone_020` (TIMEOUT expected) | PENDING |
+| 1579980 | `probe_g0_tok40k` | unset (10,000 schedule) | 02:00:00 | training, stopped by its wall after `milestone_020` (TIMEOUT expected) | RUNNING since about 10:08 local on `trig0052` (polled 10:16) |
 | 1579982 | `probe_g0_tok40k` | - | 00:30:00 | eval array 0-4 of `milestone_020.pt`, `afterany:1579980` | PENDING (`Dependency`) |
 | 1579983 | `probe_g0_tok40k` | - | 00:15:00 | merge, `afterok:1579982` | PENDING (`Dependency`) |
+
+Start check (2026-12-16 about 10:17 local, read-only): `diff` of `results/gen_vq_ce_dev/config.yaml` and `results/probe_g0_tok40k/config.yaml` is empty (the tokenizer is a launch argument, not in the config); the log's command line has `--tokenizer results/tok_vq_40k/ckpt/latest.pt` and `corrupt=swap`, 10,000 steps, cuda; first metrics record `tok_positions` 2,621,440,000 (G0's 655,360,000), `train_loss` 8.7997 (G0's 8.8068); 0 log lines matching traceback, error or nan; code `f7fb696`.
 
 ## VERIFIED (command + last lines of output)
 
