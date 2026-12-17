@@ -7,7 +7,7 @@ Rule: newest information wins. Rewrite sections; do not append history.
 ## Current position
 - **2026-12-17: `probe_g0_tok40k` is read, and the adopted A-or-C rule gives A: the current main runs stay Table 1.** Gen PPL 82.50 +/- 2.94 at `milestone_020` against G0's 64.69 +/- 0.52, 27.5% higher; H 4.07, `pairwise_agree` 0.014, `unique_frac` 1.0. C needed 54.99 or lower. Resume read it on Trillium (merged `results/probe_g0_tok40k/eval/step_002000.json`); the local copy is the researcher's MFA step. Verdict and table: QUESTIONS Q22.
   - So the conditional yes for `probe_flow_prior` (below) now applies. Submitted by Resume the same day (1582634 to 1582636; "FIR jobs", B6).
-  - **The researcher's yes for the `FINAL=1` evals (2026-12-17, "Yes, run them", planning session, to "Have Resume run the final 1,024-sample evals of the four main models?"; passed to Resume). NOT SUBMITTED YET.** Scope (SPEC 10.4, T4.16): `milestone_100` of `gen_vq_ce_dev`, `gen_noisy_flow_dev`, `gen_noisy_regress_dev` and `jepa_base_dev` on Trillium, 1024 samples x 5 seeds each, into `eval/final/`. That is one eval array 0-4 and one merge per run, and nothing else. Dry runs and a check that each `milestone_100.pt` is on Trillium come first. Table 1 then uses these numbers.
+  - **The researcher's yes for the `FINAL=1` evals (2026-12-17, "Yes, run them", planning session, to "Have Resume run the final 1,024-sample evals of the four main models?"; passed to Resume; the researcher confirmed it in Resume's chat, "Yes, submit all four"). SUBMITTED 2026-12-17 about 14:03 local (eval arrays 1583231, 1583233, 1583235, 1583238; merges 1583232, 1583234, 1583237, 1583239; "FIR jobs", FINAL subsection).** Scope (SPEC 10.4, T4.16): `milestone_100` of `gen_vq_ce_dev`, `gen_noisy_flow_dev`, `gen_noisy_regress_dev` and `jepa_base_dev` on Trillium, 1024 samples x 5 seeds each, into `eval/final/`. That is one eval array 0-4 and one merge per run, and nothing else. Dry runs and a check that each `milestone_100.pt` is on Trillium come first. Table 1 then uses these numbers.
   - A's other follow-ups (PLAN section 4: E10, E9 on Trillium if still stuck, T6.1a, E6 on Jan 5) each still need the researcher's yes.
   - Open: `probe_flow_prior`'s gap reading at `milestone_030` needs the uniform run scored at step 3,000, and no queued job does that (the bullet below).
 - **2026-12-16, evening: the paper's abstract and introduction are reworked at the researcher's "Yes, rework them"** (`paper/draft.md`; numbers re-checked against `results/*/eval`). They now open with why the comparison matters. A literature check the same day found that three of the points were published before: reconstruction does not predict generation (TextLDM, BLD, a survey; VA-VAE for images), generative perplexity can be gamed (Franca and Tong), naive joint training is fragile (LDLM, which also gives a recipe that works). The text credits them and claims only the matched discrete-against-continuous comparison, "to our knowledge". Five references added to the related work, `references.bib` and `references_verified.md`. The full novelty search is still open.
@@ -421,6 +421,25 @@ SPEC 10.8: flow (`gen_noisy_flow_dev`) with one change, `generator.corrupt.mode=
 | 1582636 | `probe_flow_prior` | - | 00:15:00 | merge, `afterok:1582635` | `PENDING` (Dependency) |
 
 Read against flow's own scores: `milestone_020` 297.32 +/- 6.66 (helps at <= 252.72, does not help above 282.45) and `milestone_030` 163.31 +/- 3.74 (helps at <= 138.81, does not help above 155.14). After the start: `config.yaml` against `results/gen_noisy_flow_dev/config.yaml` (only `generator.corrupt.mode` may differ) and the first record's `tok_positions` against 655,360,000. After the merge: `n_seeds` 5.
+
+The lost warning is now known: the same text came back on each merge submit of the FINAL chains below, "You have requested the default amount of time, which is only 15 minutes." It is the merge job, which `chain.sh` submits without `--time`; Trillium's default is 15 min and a merge takes seconds, so it is harmless.
+
+### FINAL=1 evals of the four main runs on Trillium, submitted 2026-12-17 about 14:03 local at `085abe9` (Resume; researcher's "Yes, run them" via the planning session, confirmed in Resume's chat as "Yes, submit all four")
+
+SPEC 10.4, T4.16: `milestone_100` of each run, 1024 samples x 5 seeds, into `results/<run>/eval/final/`. First run of `FINAL=1` on a GPU. Before submitting: Trillium at `085abe9`, 0 tracked changes, 0 launch variables in the shell, `JNCM_SITE=trillium`; each `results/<run>/ckpt/milestone_100.pt` present and `eval/final` absent; dry runs exit 0. Submitted with `source site.env` and, per run, `scripts/slurm/chain.sh scripts/slurm/eval.sbatch 1 --wall=00:30:00 --array=0-4 --export=ALL,<HEAD and TOKENIZER>RUN_ID=<run>,FINAL=1,CKPT=results/<run>/ckpt/milestone_100.pt --merge-after --submit`; all four exit 0. HEAD and TOKENIZER: `ce` with `results/tok_vq_10k/ckpt/latest.pt`; `flow` and `regress` with `results/tok_noisy_10k/ckpt/latest.pt`; none for JEPA. About 11 requested GPU-h (4 x 5 x 0.5 h plus 4 x 0.25 h).
+
+| Job | Run id | STEPS | Limit | What | State |
+|---|---|---|---|---|---|
+| 1583231 | `gen_vq_ce_dev` | - | 00:30:00 | FINAL eval array 0-4 of `milestone_100` | `PENDING` (Priority) at 14:04 local |
+| 1583232 | `gen_vq_ce_dev` | - | 00:15:00 | FINAL merge, `afterok:1583231` | `PENDING` (Dependency) |
+| 1583233 | `gen_noisy_flow_dev` | - | 00:30:00 | FINAL eval array 0-4 of `milestone_100` | `PENDING` (Priority) |
+| 1583234 | `gen_noisy_flow_dev` | - | 00:15:00 | FINAL merge, `afterok:1583233` | `PENDING` (Dependency) |
+| 1583235 | `gen_noisy_regress_dev` | - | 00:30:00 | FINAL eval array 0-4 of `milestone_100` | `PENDING` (Priority) |
+| 1583237 | `gen_noisy_regress_dev` | - | 00:15:00 | FINAL merge, `afterok:1583235` | `PENDING` (Dependency) |
+| 1583238 | `jepa_base_dev` | - | 00:30:00 | FINAL eval array 0-4 of `milestone_100` | `PENDING` (Priority) |
+| 1583239 | `jepa_base_dev` | - | 00:15:00 | FINAL merge, `afterok:1583238` | `PENDING` (Dependency) |
+
+After the merges: each `results/<run>/eval/final/step_010000.json` must have `n_seeds` 5 and `n_samples` 1024; the eval logs 0 lines matching traceback or error. Their 256-sample `eval/step_010000.json` files stay as they are.
 
 ## VERIFIED (command + last lines of output)
 
