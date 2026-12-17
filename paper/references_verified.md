@@ -32,6 +32,19 @@ Source of each row: the arXiv abstract page (all) and, for NCM and LCM, the full
 | Pynadath et al. | 2604.02718 | Generative Frontiers: Why Evaluation Matters for Diffusion Language Models (Pynadath, 3 Apr 2026; technical note) | Gen PPL and entropy are two components of a KL divergence to a reference distribution | matches |
 | (not cited yet) | 2610.28559 | Large Flow Language Models (Chavan, 20 Oct 2026) | - | a blockwise flow LM up to 8B, adapted from pretrained AR models; the abstract does not name flow matching. Candidate for the novelty search |
 
+### Added 2026-12-16 (read directly; the last column says how much was read)
+
+| Key in draft | arXiv | Title (first author, v1 date) | What the draft says | Read |
+| --- | --- | --- | --- | --- |
+| TextLDM (row above, new claim) | 2605.07748 | as above | virtually identical reconstruction accuracy can give substantially different generation quality | abstract, and the passage in the HTML v1 introduction |
+| BLD | 2610.09311 | Denoising Blocks, Not Tokens: Efficient Compressed Continuous Diffusion with Branching Token Realization (Feng, 7 Oct 2026) | reconstruction quality does not determine generation quality for compressed latents | abstract, and "Insight 1" and App. A.2 in the HTML v1 |
+| Liu et al. | 2612.08555 | Representing Text for Continuous Diffusion Language Models (Liu, 5 Dec 2026; survey) | accurate reconstruction alone does not ensure suitability for generation | abstract only |
+| LDLM | 2605.07933 | How to Train Your Latent Diffusion Language Model Jointly With the Latent Space (Meshchaninov, 8 May 2026) | naive joint training gives low-diversity samples; a recipe makes joint training work | abstract, contributions and conclusion in the HTML v1. Read the recipe in full before comparing it with our JEPA mode |
+| Cola2 | 2610.31305 | Cola2: Co-Adaptive Hierarchical Language Modeling with Continuous Semantic Compression and Balanced Discrete Generation (Guo, 22 Oct 2026) | a continuous prior over text spans with a discrete diffusion decoder | abstract only (no HTML). Hierarchical in two stages, not a multiscale residual hierarchy with one decoding step |
+| VA-VAE | 2501.01423 | Reconstruction vs. Generation: Taming Optimization Dilemma in Latent Diffusion Models (Yao, 2 Jan 2025) | for images, more feature dimensions improve reconstruction but make generation harder to train | abstract only |
+
+Seen but not cited: Cosmos (2506.21170), which BLD credits with the reconstruction-generation point; its abstract does not state it. Two web searches on 2026-12-16 found no matched comparison of discrete and continuous codes for text. That is not the full novelty search.
+
 Not in the draft: the critique "LeJEPA Features Are Not Isotropic, and Should Not Be" (arXiv 2611.31216) and NVIDIA's RePlaid page were seen only in search summaries and stay unread.
 
 ## NCM details used by the draft and SPEC (full text, HTML v1)
@@ -48,6 +61,6 @@ Not in the draft: the critique "LeJEPA Features Are Not Isotropic, and Should No
 - NCM's released code (`github.com/HazyResearch/ncm`, MIT; read 2026-12-05) holds generation and evaluation only, no generator training code, so the corruption difference above rests on the paper text (QUESTIONS Q15).
 
 ## Still open
-- `paper/references.bib` holds all 22 entries (2026-12-05; author lists and v1 dates from the arXiv abstract pages). Venue fields follow the page's comments field only; check each venue against the proceedings before submission, and switch to the workshop template's citation style.
+- `paper/references.bib` holds 27 entries (22 from 2026-12-05, 5 from 2026-12-16; author lists and v1 dates from the arXiv abstract pages). Venue fields follow the page's comments field only; check each venue against the proceedings before submission, and switch to the workshop template's citation style.
 - Novelty search shortly before submission. To read then: "Designing Transformers for Continuous Diffusion Language Models" (arXiv 2610.22330), "Learning Hierarchical Forward Processes For Discrete Diffusion Language Models" (NeurIPS 2026 poster), Large Flow Language Models (2610.28559), and follow-ups from the NCM authors (none found on 2026-12-01).
 - Choose the workshop after the Dec 7 acceptances.
