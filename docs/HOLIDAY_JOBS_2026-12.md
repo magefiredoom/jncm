@@ -1,6 +1,6 @@
 # Holiday jobs: what to queue before Wednesday, Dec 23, 2026
 
-Written 2026-12-18 by the planning session at the researcher's request ("Please submit or prep any long cluster jobs before the Alliance holiday shutdown"). **Nothing here is submitted.** The researcher pastes the blocks; pasting a block with `GO=--submit` is the approval for that block.
+Written 2026-12-18 by the planning session at the researcher's request ("Please submit or prep any long cluster jobs before the Alliance holiday shutdown"). **Nothing here is submitted.** The researcher pastes the blocks; **all five sets are approved (researcher, 2026-12-18), JEPA ablations included**, each once its conditions below are met.
 
 **The closure.** status.alliancecan.ca (read 2026-12-18) lists FIR and Nibi as restricted from Dec 23 to Jan 5, without a time of day. It shows no holiday notice for Trillium, and no notice says what happens to queued jobs. This plan follows the researcher's message: no logins or file access from Dec 23 to Jan 5 on Trillium too, and queued jobs keep going. Finish by the evening of Tuesday, Dec 22.
 
