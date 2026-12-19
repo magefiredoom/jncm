@@ -27,12 +27,16 @@ About 54 in all, plus about 2 for pilots and evals. If time or allocation runs s
 
 | Day | Do |
 |---|---|
-| Fri 18 or Sat 19 | Block A, then block 3 and 4. Start block B (the Nibi copy) |
-| Sun 20 | Block 1. When E10's code is pushed: block C (pull), then block D (pilots) |
+| Fri 18 or Sat 19 | Block A, then blocks 3 and 4 (about 7 hours once they start). Start block B (the Nibi copy) |
+| Sun 20 | When blocks 3 and 4 have **finished** and E10's code is on GitHub: block C (pull). Then block D (pilots) and block 1 (E9) |
 | Mon 21 | Read the pilots, then blocks 2 and 5 |
 | Tue 22 | Block E: last check, and copy the records to this PC |
 
-**Do not pull on Trillium while a jncm job is running or waiting:** jobs read the checkout when they start. Block C checks this. If E10's code is not ready by Monday noon, skip C, E10 and its pilot, and queue the rest on the current code (`085abe9`).
+**Do not pull on Trillium while a jncm job is running or waiting:** jobs read the checkout when they start, so a pull would change their code. Block C checks this. That is why block 1 comes after the pull. Two fallbacks:
+- **Blocks 3 and 4 still waiting in the queue on Sunday evening:** cancel them (`scancel` their ids), run block C, and queue them again afterwards. E10 is required and they are not.
+- **E10's code not on GitHub by Monday noon:** skip block C, E10 and its pilot, and queue everything else on the current code (`085abe9`).
+
+**After each submit, paste the printed job ids into Resume's chat**, so that they are recorded in STATE.
 
 ## Block A. Trillium: log in and define the helper (every session)
 
@@ -115,7 +119,7 @@ scp -r nibi:jncm/results/_e9_move D:\e9_move
 scp -r D:\e9_move "$u@trillium-gpu.scinet.utoronto.ca:/scratch/$u/jncm/results/_e9_move"
 ```
 
-On **Trillium**. Both lines must say `OK` before the `mv`:
+On **Trillium**. Both md5 lines must say `OK`, and the `ls` must say that neither folder exists, before the `mv`:
 
 ```bash
 cd $SCRATCH/jncm/results/_e9_move && md5sum -c md5.txt; cd $SCRATCH/jncm
@@ -123,7 +127,9 @@ ls -d results/gen_vq_ce_dev_s43 results/gen_noisy_flow_dev_s43
 ```
 
 ```bash
+chmod -R u+rwX results/_e9_move
 mv -n results/_e9_move/gen_vq_ce_dev_s43 results/_e9_move/gen_noisy_flow_dev_s43 results/
+ls -ld results/*_s43/ckpt; ls -la results/*_s43/ckpt/latest.pt
 ```
 
 ## Block 1. Trillium: finish E9
@@ -145,6 +151,8 @@ Then, on **Nibi**, cancel the held copies so that they are not trained twice. Th
 ```bash
 scancel 29579956 29579958 29579959 29579966 29579967 29579968
 ```
+
+**Same training code on both clusters:** Nibi trained steps 0 to 9,000 on `b587127`. Up to Trillium's `085abe9`, `git diff` shows additions only on the training path (the `uniform` and `prior` corruption modes, which a `swap` run never enters). E10's commit needs the same look before block 1.
 
 If the copy does not work out, release them instead and leave E9 on Nibi: `scontrol release 29579956 29579966`.
 
@@ -227,4 +235,4 @@ A job that shows `DependencyNeverSatisfied` will not run by itself: cancel it an
 
 ## Checked
 
-Every `queue_run` and `pilot` line above was dry-run locally on 2026-12-18 (`JNCM_SITE=trillium`, placeholder account), and nothing was submitted. Not checked by this session: anything on the clusters themselves, and E10's setting name, which does not exist in the code yet.
+Every `queue_run` and `pilot` line above was dry-run locally on 2026-12-18 (`JNCM_SITE=trillium`, placeholder account), and nothing was submitted. Not checked by this session: anything on the clusters themselves, E10's setting name, which does not exist in the code yet, and Trillium's limit for the 20-hour JEPA jobs (14 hours has run there; a refused submit prints `STOP` and queues no evals).
